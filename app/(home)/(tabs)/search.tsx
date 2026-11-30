@@ -1,4 +1,9 @@
-import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
+import {
+  useFocusEffect,
+  useLocalSearchParams,
+  useNavigation,
+  useRouter,
+} from "expo-router";
 import {
   Check,
   ChevronDown,
@@ -70,6 +75,7 @@ export default function SearchScreen() {
     isRefreshingHome,
     handleAddToCart,
     handleDecrementCartItem,
+    handleReplaceCartItemCustomization,
   } = useOrderMode();
   const activeCart = useMemo(
     () => carts[orderMode] || [],
@@ -92,6 +98,14 @@ export default function SearchScreen() {
       );
     }
     return quantities;
+  }, [activeCart]);
+  const cartItemsByMenuItemId = useMemo(() => {
+    const items = new Map<string, any[]>();
+    for (const cartItem of activeCart) {
+      const itemId = String(cartItem.id);
+      items.set(itemId, [...(items.get(itemId) || []), cartItem]);
+    }
+    return items;
   }, [activeCart]);
   const branchCategories = useMemo(
     () =>
@@ -196,60 +210,62 @@ export default function SearchScreen() {
   const menuSearchRequestId = useRef(0);
   const hasServerMenuSearch = Boolean(searchQuery.trim());
 
-  useEffect(() => {
-    const requestId = ++menuSearchRequestId.current;
-    if (
-      !activeBranchId ||
-      !hasServerMenuSearch ||
-      (orderMode === "Delivery" && !activeAddress?.id)
-    ) {
-      return;
-    }
-
-    const timer = setTimeout(() => {
-      void api
-        .getMenuItems({
-          branchId: activeBranchId,
-          address: orderMode === "Delivery" ? activeAddress?.id : undefined,
-          fulfillmentType:
-            orderMode === "Delivery"
-              ? "delivery"
-              : orderMode === "Takeaway"
-                ? "takeaway"
-                : "dine-in",
-          search: searchQuery.trim(),
-        })
-        .then((items) => {
-          if (requestId !== menuSearchRequestId.current) return;
-          setServerMenuResults({
-            key: menuFilterKey,
-            ids: items.map((item) => item._id),
-          });
-        })
-        .catch((error: unknown) => {
-          if (requestId !== menuSearchRequestId.current) return;
-          setServerMenuResults({ key: menuFilterKey, ids: [] });
-          Alert.alert(
-            "Unable to Search Menu",
-            error instanceof Error ? error.message : "Please try again.",
-          );
-        });
-    }, 250);
-
-    return () => {
-      clearTimeout(timer);
-      if (menuSearchRequestId.current === requestId) {
-        menuSearchRequestId.current += 1;
+  useFocusEffect(
+    useCallback(() => {
+      const requestId = ++menuSearchRequestId.current;
+      if (
+        !activeBranchId ||
+        !hasServerMenuSearch ||
+        (orderMode === "Delivery" && !activeAddress?.id)
+      ) {
+        return undefined;
       }
-    };
-  }, [
-    activeAddress?.id,
-    activeBranchId,
-    hasServerMenuSearch,
-    menuFilterKey,
-    orderMode,
-    searchQuery,
-  ]);
+
+      const timer = setTimeout(() => {
+        void api
+          .getMenuItems({
+            branchId: activeBranchId,
+            address: orderMode === "Delivery" ? activeAddress?.id : undefined,
+            fulfillmentType:
+              orderMode === "Delivery"
+                ? "delivery"
+                : orderMode === "Takeaway"
+                  ? "takeaway"
+                  : "dine-in",
+            search: searchQuery.trim(),
+          })
+          .then((items) => {
+            if (requestId !== menuSearchRequestId.current) return;
+            setServerMenuResults({
+              key: menuFilterKey,
+              ids: items.map((item) => item._id),
+            });
+          })
+          .catch((error: unknown) => {
+            if (requestId !== menuSearchRequestId.current) return;
+            setServerMenuResults({ key: menuFilterKey, ids: [] });
+            Alert.alert(
+              "Unable to Search Menu",
+              error instanceof Error ? error.message : "Please try again.",
+            );
+          });
+      }, 250);
+
+      return () => {
+        clearTimeout(timer);
+        if (menuSearchRequestId.current === requestId) {
+          menuSearchRequestId.current += 1;
+        }
+      };
+    }, [
+      activeAddress?.id,
+      activeBranchId,
+      hasServerMenuSearch,
+      menuFilterKey,
+      orderMode,
+      searchQuery,
+    ]),
+  );
   const matchingServerResults = useMemo(
     () =>
       serverMenuResults?.key === menuFilterKey
@@ -325,13 +341,23 @@ export default function SearchScreen() {
       <View style={{ width: "48%" }} className="mb-4">
         <MenuListItem
           item={item}
+          cartItems={cartItemsByMenuItemId.get(item.id) || []}
+          allCartItems={activeCart}
           cartQuantity={cartQuantityByMenuItemId.get(item.id) || 0}
           onAddToCart={handleAddToCart}
           onDecrement={handleDecrementCartItem}
+          onReplaceCartItem={handleReplaceCartItemCustomization}
         />
       </View>
     ),
-    [cartQuantityByMenuItemId, handleAddToCart, handleDecrementCartItem],
+    [
+      activeCart,
+      cartItemsByMenuItemId,
+      cartQuantityByMenuItemId,
+      handleAddToCart,
+      handleDecrementCartItem,
+      handleReplaceCartItemCustomization,
+    ],
   );
   const menuItemKeyExtractor = useCallback(
     (item: MenuCardItem) => item.id,
@@ -342,7 +368,7 @@ export default function SearchScreen() {
     [],
   );
   const menuGridContentStyle = useMemo(
-    () => ({ paddingBottom: activeCartTotalItems > 0 ? 180 : 120 }),
+    () => ({ paddingBottom: activeCartTotalItems > 0 ? 240 : 120 }),
     [activeCartTotalItems],
   );
 

@@ -1,8 +1,12 @@
-import { useRouter } from "expo-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useFocusEffect, useRouter } from "expo-router";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Alert,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { DeliveryCartModal } from "../../components/home/DeliveryCartModal";
+import { useAutoRefresh } from "../../hooks/useAutoRefresh";
 import { useAppTheme } from "../../hooks/useAppTheme";
 import { api } from "../../services/api";
 import type {
@@ -41,6 +45,7 @@ export default function DeliveryCartScreen() {
   const {
     mode,
     isGuest,
+    refreshCatalogData,
     clearLocalGuestCart,
     activeCart,
     reloadCart,
@@ -64,11 +69,36 @@ export default function DeliveryCartScreen() {
     createCustomerOrder,
   } = useOrderMode();
   const isOrderPlaced = useRef(false);
+  const hasFocusedCart = useRef(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [crossSellItems, setCrossSellItems] = useState<any[]>([]);
   const [knownCrossSellItems, setKnownCrossSellItems] = useState<any[]>([]);
   const [selectedDeliverySpeedByBranch, setSelectedDeliverySpeedByBranch] =
     useState<Record<string, DeliverySpeed>>({});
+  const refreshCurrentCatalogAndCart = useCallback(async () => {
+    await refreshCatalogData();
+    if (
+      isGuest ||
+      !activeBranch?.id ||
+      (mode === "Delivery" && !activeAddress?.id)
+    ) {
+      return;
+    }
+    await reloadCart(activeBranch.id);
+  }, [
+    activeAddress?.id,
+    activeBranch,
+    isGuest,
+    mode,
+    refreshCatalogData,
+    reloadCart,
+  ]);
+  useAutoRefresh(
+    refreshCurrentCatalogAndCart,
+    Boolean(activeBranch?.id),
+    30_000,
+    true,
+  );
   const categoryIds = useMemo<string[]>(() => {
     const crossSellIds = new Set(knownCrossSellItems.map((item) => item.id));
     const ids = activeCart.flatMap((cartItem: any) => {
@@ -88,6 +118,60 @@ export default function DeliveryCartScreen() {
       router.back();
     }
   }, [activeCart.length, cartLoaded, router]);
+
+  const openAddressSetup = useCallback(() => {
+    if (addresses.length > 0) {
+      router.push("/(home)/(tabs)/profile/addresses");
+      return;
+    }
+    router.push({
+      pathname: "/(home)/(tabs)/profile/address-form",
+      params: { source: "current" },
+    });
+  }, [addresses.length, router]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!hasFocusedCart.current) {
+        hasFocusedCart.current = true;
+        return;
+      }
+      if (mode !== "Delivery" || isGuest || activeAddress?.id) return;
+      void refreshCurrentCatalogAndCart().catch((error: unknown) => {
+        console.warn("Unable to refresh delivery address information.", error);
+      });
+    }, [activeAddress?.id, isGuest, mode, refreshCurrentCatalogAndCart]),
+  );
+
+  const handleCheckout = useCallback(
+    async (offerCode?: string) => {
+      if (isGuest) {
+        return previewCheckout(offerCode);
+      }
+      if (mode === "Delivery" && !activeAddress?.id) {
+        Alert.alert(
+          "Delivery address needed",
+          "Please add a delivery address before continuing.",
+          [
+            {
+              text: "Go back",
+              style: "cancel",
+            },
+            { text: "Add address", onPress: openAddressSetup },
+          ],
+        );
+        return null;
+      }
+      return previewCheckout(offerCode);
+    },
+    [
+      activeAddress?.id,
+      isGuest,
+      mode,
+      openAddressSetup,
+      previewCheckout,
+    ],
+  );
 
   const handleOrderPlaced = async (paymentResult?: "success" | "rejected") => {
     isOrderPlaced.current = true;
@@ -115,14 +199,7 @@ export default function DeliveryCartScreen() {
     if (isRefreshing) return;
     setIsRefreshing(true);
     try {
-      if (
-        isGuest ||
-        (activeCart.length > 0 &&
-          activeCart.every((item: any) => item.localOnly))
-      ) {
-        return;
-      }
-      await reloadCart(activeBranch?.id);
+      await refreshCurrentCatalogAndCart();
     } catch (error) {
       console.warn("Unable to refresh the delivery cart.", error);
     } finally {
@@ -336,7 +413,13 @@ export default function DeliveryCartScreen() {
       cartPricing={cartPricing}
       onApplyCoupon={applyCartCoupon}
       onRemoveCoupon={removeCartCoupon}
-      onCheckout={previewCheckout}
+      onCheckout={handleCheckout}
+      onAddAddress={() =>
+        router.push({
+          pathname: "/(home)/(tabs)/profile/address-form",
+          params: { source: "current" },
+        })
+      }
       onCreateOrder={createCustomerOrder}
       onOrderPlaced={handleOrderPlaced}
       isRefreshing={isRefreshing}

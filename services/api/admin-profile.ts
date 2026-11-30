@@ -1,4 +1,5 @@
 import axios, { isAxiosError } from "axios";
+import { runApiRequest } from "./request-dedupe";
 import * as FileSystem from "expo-file-system/legacy";
 
 import { authApi } from "./auth";
@@ -510,9 +511,10 @@ async function request<T>(
   }
 
   try {
-    const response = await axios.request<ApiEnvelope<T>>({
+    const url = `${API_BASE_URL}${apiPath}${path}`;
+    const sendRequest = () => axios.request<ApiEnvelope<T>>({
       method,
-      url: `${API_BASE_URL}${apiPath}${path}`,
+      url,
       data: body,
       timeout: REQUEST_TIMEOUT_MS,
       headers: {
@@ -520,6 +522,12 @@ async function request<T>(
         Authorization: `Bearer ${accessToken}`,
       },
     });
+    const response = await runApiRequest(
+      method,
+      url,
+      accessToken,
+      sendRequest,
+    );
 
     const isEmptySuccessfulDelete =
       method === "DELETE" &&
@@ -655,13 +663,17 @@ async function uploadAuthScreenMedia(
   if (title !== undefined) formData.append("title", title);
 
   try {
-    const response = await axios.request<ApiEnvelope<AdminAuthScreenMedia>>({
-      method: id ? "PATCH" : "POST",
-      url: `${API_BASE_URL}/api/admin/profile${authScreenPaths[screen]}${id ? `/${encode(id)}` : ""}`,
-      data: formData,
-      timeout: 120_000,
-      headers: { Authorization: `Bearer ${accessToken}` },
-    });
+    const method = id ? "PATCH" : "POST";
+    const url = `${API_BASE_URL}/api/admin/profile${authScreenPaths[screen]}${id ? `/${encode(id)}` : ""}`;
+    const response = await runApiRequest(method, url, accessToken, () =>
+      axios.request<ApiEnvelope<AdminAuthScreenMedia>>({
+        method,
+        url,
+        data: formData,
+        timeout: 120_000,
+        headers: { Authorization: `Bearer ${accessToken}` },
+      }),
+    );
 
     if (!response.data?.success || !response.data.data?.id) {
       throw new Error(

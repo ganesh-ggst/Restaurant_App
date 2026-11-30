@@ -1,4 +1,5 @@
 import axios, { isAxiosError } from "axios";
+import { runApiRequest } from "./request-dedupe";
 import * as SecureStore from "expo-secure-store";
 import { Platform } from "react-native";
 
@@ -48,6 +49,40 @@ const REQUEST_TIMEOUT_MS = 15_000;
 const SIGNUP_TOKEN_KEY = "restaurant.signupToken";
 const ACCESS_TOKEN_KEY = "restaurant.accessToken";
 const CACHE_USER_ID_KEY = "restaurant.cacheUserId";
+const authSessionListeners = new Set<() => void>();
+const invalidAuthSessionListeners = new Set<() => void>();
+
+export function subscribeToAuthSessionChanges(listener: () => void): () => void {
+  authSessionListeners.add(listener);
+  return () => authSessionListeners.delete(listener);
+}
+
+export function subscribeToInvalidAuthSession(
+  listener: () => void,
+): () => void {
+  invalidAuthSessionListeners.add(listener);
+  return () => invalidAuthSessionListeners.delete(listener);
+}
+
+export function notifyInvalidAuthSession(): void {
+  invalidAuthSessionListeners.forEach((listener) => {
+    try {
+      listener();
+    } catch (error) {
+      console.warn("Unable to respond to the invalid login session.", error);
+    }
+  });
+}
+
+function notifyAuthSessionChanged(): void {
+  authSessionListeners.forEach((listener) => {
+    try {
+      listener();
+    } catch (error) {
+      console.warn("Unable to apply the updated authentication session.", error);
+    }
+  });
+}
 
 function normalizePhone(phone: string): string {
   const digits = phone.replace(/\D/g, "");
@@ -153,13 +188,12 @@ async function post<T>(
   body: Record<string, string>,
 ): Promise<ApiEnvelope<T>> {
   try {
-    const response = await axios.post<ApiEnvelope<T>>(
-      getAuthUrl(path),
-      body,
-      {
+    const url = getAuthUrl(path);
+    const response = await runApiRequest("POST", url, null, () =>
+      axios.post<ApiEnvelope<T>>(url, body, {
         timeout: REQUEST_TIMEOUT_MS,
         headers: { "Content-Type": "application/json" },
-      },
+      }),
     );
 
     if (!response.data?.success) {
@@ -227,6 +261,7 @@ export const authApi = {
       await deleteStoredToken(ACCESS_TOKEN_KEY);
       await deleteStoredToken(CACHE_USER_ID_KEY);
       await setStoredToken(SIGNUP_TOKEN_KEY, data.signupToken);
+      notifyAuthSessionChanged();
     } else {
       if (!data.accessToken) {
         throw new Error(
@@ -239,6 +274,7 @@ export const authApi = {
       await deleteStoredToken(SIGNUP_TOKEN_KEY);
       await setStoredToken(ACCESS_TOKEN_KEY, data.accessToken);
       await setStoredToken(CACHE_USER_ID_KEY, data.user.id);
+      notifyAuthSessionChanged();
     }
 
     return data;
@@ -273,6 +309,7 @@ export const authApi = {
     await setStoredToken(ACCESS_TOKEN_KEY, data.accessToken);
     await setStoredToken(CACHE_USER_ID_KEY, data.user.id);
     await deleteStoredToken(SIGNUP_TOKEN_KEY);
+    notifyAuthSessionChanged();
     return data;
   },
 
@@ -316,6 +353,7 @@ export const authApi = {
     await deleteStoredToken(ACCESS_TOKEN_KEY);
     await deleteStoredToken(SIGNUP_TOKEN_KEY);
     await deleteStoredToken(CACHE_USER_ID_KEY);
+    notifyAuthSessionChanged();
   },
 
   async logout(): Promise<void> {
@@ -324,16 +362,15 @@ export const authApi = {
 
     try {
       if (accessToken) {
-        const response = await axios.post<ApiEnvelope<{ signedOut: boolean }>>(
-          getAuthUrl("signout"),
-          {},
-          {
+        const url = getAuthUrl("signout");
+        const response = await runApiRequest("POST", url, accessToken, () =>
+          axios.post<ApiEnvelope<{ signedOut: boolean }>>(url, {}, {
             timeout: REQUEST_TIMEOUT_MS,
             headers: {
               "Content-Type": "application/json",
               Authorization: `Bearer ${accessToken}`,
             },
-          },
+          }),
         );
 
         if (!response.data?.success || !response.data.data?.signedOut) {

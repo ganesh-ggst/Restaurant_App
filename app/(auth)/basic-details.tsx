@@ -4,13 +4,15 @@ import { useState } from "react";
 import {
   Alert,
   Keyboard,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
+  ScrollView,
   Text,
   View,
 } from "react-native";
 import Animated, { Layout } from "react-native-reanimated";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { KeyboardAwareScrollView } from "react-native-keyboard-aware-scroll-view";
 
 import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
@@ -29,12 +31,12 @@ export default function BasicDetailsScreen() {
   const theme = useAppTheme();
   const { phone, branchId, favoriteItemId, continueToCart, cartMode } =
     useLocalSearchParams<{
-    phone: string;
-    branchId?: string;
-    favoriteItemId?: string;
-    continueToCart?: string;
-    cartMode?: string;
-  }>();
+      phone: string;
+      branchId?: string;
+      favoriteItemId?: string;
+      continueToCart?: string;
+      cartMode?: string;
+    }>();
 
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
@@ -131,94 +133,96 @@ export default function BasicDetailsScreen() {
     <SafeAreaView className="flex-1" style={{ backgroundColor: theme.bg }}>
       <StatusBar style={theme.isDark ? "light" : "dark"} />
 
-      <KeyboardAwareScrollView
+      <KeyboardAvoidingView
         className="flex-1"
-        contentContainerStyle={{ flexGrow: 1 }}
-        enableOnAndroid
-        extraScrollHeight={24}
-        keyboardShouldPersistTaps="handled"
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
-        <Animated.View
-          layout={Layout.springify()}
-          className="flex-grow px-6 pt-4 pb-6"
+        <ScrollView
+          contentContainerStyle={{ flexGrow: 1 }}
+          keyboardShouldPersistTaps="handled"
         >
-          <View className="flex-row items-center mb-8">
-            <Pressable
-              onPress={() => router.back()}
-              className="p-2 -ml-2"
-              hitSlop={20}
-            >
-              <Text className="text-2xl" style={{ color: theme.text }}>
-                ←
-              </Text>
-            </Pressable>
-          </View>
-
-          <View className="mb-6">
-            <Text
-              className="text-2xl font-bold mb-2"
-              style={{ color: theme.text }}
-            >
-              Complete your profile
-            </Text>
-            <Text className="text-sm" style={{ color: theme.muted }}>
-              Just a few details to get you started with {"\n"}
-              <Text className="font-bold" style={{ color: theme.text }}>
-                {phone}
-              </Text>
-            </Text>
-          </View>
-
-          <Card variant="default" className="p-3">
-            {error ? (
-              <Text
-                className="mb-3 text-sm font-medium"
-                style={{ color: theme.danger }}
+          <Animated.View
+            layout={Layout.springify()}
+            className="flex-grow px-6 pt-4 pb-6"
+          >
+            <View className="flex-row items-center mb-8">
+              <Pressable
+                onPress={() => router.back()}
+                className="p-2 -ml-2"
+                hitSlop={20}
               >
-                {error}
-              </Text>
-            ) : null}
-            <View className="mb-4">
-              <Input
-                placeholder="First Name"
-                value={firstName}
-                onChangeText={setFirstName}
-                autoFocus={true}
-                autoCapitalize="words"
-              />
+                <Text className="text-2xl" style={{ color: theme.text }}>
+                  ←
+                </Text>
+              </Pressable>
             </View>
 
             <View className="mb-6">
-              <Input
-                placeholder="Last Name"
-                value={lastName}
-                onChangeText={setLastName}
-                autoCapitalize="words"
-              />
+              <Text
+                className="text-2xl font-bold mb-2"
+                style={{ color: theme.text }}
+              >
+                Complete your profile
+              </Text>
+              <Text className="text-sm" style={{ color: theme.muted }}>
+                Just a few details to get you started with {"\n"}
+                <Text className="font-bold" style={{ color: theme.text }}>
+                  {phone}
+                </Text>
+              </Text>
             </View>
 
-            <Button
-              title="Save & Continue"
-              onPress={handleSaveDetails}
-              loading={loading}
-              disabled={!firstName.trim() || !lastName.trim()}
-              className="py-2.5"
-            />
-          </Card>
-          <Pressable
-            onPress={handleAbandonSignup}
-            disabled={loading}
-            className="mt-5 self-center px-4 py-2"
-          >
-            <Text
-              className="text-sm font-semibold"
-              style={{ color: theme.danger }}
+            <Card variant="default" className="p-3">
+              {error ? (
+                <Text
+                  className="mb-3 text-sm font-medium"
+                  style={{ color: theme.danger }}
+                >
+                  {error}
+                </Text>
+              ) : null}
+              <View className="mb-4">
+                <Input
+                  placeholder="First Name"
+                  value={firstName}
+                  onChangeText={setFirstName}
+                  autoFocus={true}
+                  autoCapitalize="words"
+                />
+              </View>
+
+              <View className="mb-6">
+                <Input
+                  placeholder="Last Name"
+                  value={lastName}
+                  onChangeText={setLastName}
+                  autoCapitalize="words"
+                />
+              </View>
+
+              <Button
+                title="Save & Continue"
+                onPress={handleSaveDetails}
+                loading={loading}
+                disabled={!firstName.trim() || !lastName.trim()}
+                className="py-2.5"
+              />
+            </Card>
+            <Pressable
+              onPress={handleAbandonSignup}
+              disabled={loading}
+              className="mt-5 self-center px-4 py-2"
             >
-              Cancel signup
-            </Text>
-          </Pressable>
-        </Animated.View>
-      </KeyboardAwareScrollView>
+              <Text
+                className="text-sm font-semibold"
+                style={{ color: theme.danger }}
+              >
+                Cancel signup
+              </Text>
+            </Pressable>
+          </Animated.View>
+        </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }

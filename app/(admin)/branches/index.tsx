@@ -15,6 +15,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 import { Card } from "../../../components/ui/Card";
 import { useAppTheme } from "../../../hooks/useAppTheme";
+import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import {
   adminProfileApi,
   type AdminBranch,
@@ -29,17 +30,25 @@ export default function ManageBranchesScreen() {
   const [error, setError] = useState("");
   const [deletingBranchId, setDeletingBranchId] = useState<string | null>(null);
 
-  const loadBranches = useCallback(async (forceRefresh = false) => {
-    setError("");
+  const loadBranches = useCallback(async (
+    forceRefresh = false,
+    silent = false,
+  ) => {
+    if (!silent) setError("");
     try {
       const result = await adminProfileApi.getBranches(forceRefresh);
+      setError("");
       setBranches(result.branches);
     } catch (loadError) {
-      setError(
-        loadError instanceof Error
-          ? loadError.message
-          : "Unable to load branches.",
-      );
+      if (silent) {
+        console.error("Unable to auto-refresh branches.", loadError);
+      } else {
+        setError(
+          loadError instanceof Error
+            ? loadError.message
+            : "Unable to load branches.",
+        );
+      }
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -50,6 +59,12 @@ export default function ManageBranchesScreen() {
     useCallback(() => {
       void loadBranches();
     }, [loadBranches]),
+  );
+
+  useAutoRefresh(
+    () => loadBranches(true, true),
+    !loading && !deletingBranchId && !refreshing,
+    15_000,
   );
 
   const refreshBranches = () => {

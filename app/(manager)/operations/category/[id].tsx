@@ -15,6 +15,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { Card } from "../../../../components/ui/Card";
+import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useAppTheme } from "../../../../hooks/useAppTheme";
 import {
   OperationsCategory,
@@ -63,9 +64,12 @@ export default function CategoryDetailScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [busyItemId, setBusyItemId] = useState("");
 
-  const loadCategory = useCallback(async (isPullToRefresh = false) => {
-    if (!operationsCache.getCategory(id)) setLoading(true);
-    if (isPullToRefresh) setRefreshing(true);
+  const loadCategory = useCallback(async (
+    isPullToRefresh = false,
+    silent = false,
+  ) => {
+    if (!operationsCache.getCategory(id) && !silent) setLoading(true);
+    if (isPullToRefresh && !silent) setRefreshing(true);
     try {
       const [categoryResult, itemResults, crossSellResults] = await Promise.all([
         operationsApi.getCategory(id),
@@ -81,13 +85,19 @@ export default function CategoryDetailScreen() {
         crossSells: crossSellResults,
       });
     } catch (error) {
-      Alert.alert(
-        "Unable to load category",
-        error instanceof Error ? error.message : "Please try again.",
-      );
+      if (silent) {
+        console.error("Unable to auto-refresh category details.", error);
+      } else {
+        Alert.alert(
+          "Unable to load category",
+          error instanceof Error ? error.message : "Please try again.",
+        );
+      }
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (!silent) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, [id]);
 
@@ -97,6 +107,12 @@ export default function CategoryDetailScreen() {
         void loadCategory();
       }
     }, [id, loadCategory]),
+  );
+
+  useAutoRefresh(
+    () => loadCategory(false, true),
+    !loading && !refreshing && !busyItemId,
+    10_000,
   );
 
   const currentItems = activeTab === "items" ? items : crossSells;

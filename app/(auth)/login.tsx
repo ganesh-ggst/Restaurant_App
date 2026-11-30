@@ -14,6 +14,7 @@ import {
   ActivityIndicator,
   Image,
   Keyboard,
+  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
@@ -24,7 +25,6 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
-import { KeyboardAwareScrollView } from "react-native-keyboard-aware-scroll-view";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import {
   SafeAreaView,
@@ -121,7 +121,7 @@ export default function LoginScreen() {
 
       const timer = setTimeout(() => {
         inputRef.current?.focus();
-      }, 50);
+      }, 350);
       return () => clearTimeout(timer);
     }, []),
   );
@@ -395,158 +395,159 @@ export default function LoginScreen() {
         </View>
       </Modal>
 
-      <KeyboardAwareScrollView
+      <KeyboardAvoidingView
         className="flex-1"
-        contentContainerStyle={{ flexGrow: 1 }}
-        enableOnAndroid
-        extraScrollHeight={24}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
-        <Animated.View className="flex-grow pb-3">
-          <View
-            className="relative w-full px-5"
-            style={{
-              height: heroHeight,
-              marginTop: 4,
-            }}
-          >
-            <View className="h-full w-full overflow-hidden rounded-[28px]">
-              {loginScreenMedia?.mediaType === "video" ? (
-                <LoginScreenVideo
-                  key={loginScreenMedia.url}
-                  uri={loginScreenMedia.url}
-                  onError={handleLoginMediaError}
-                />
-              ) : loginScreenMedia?.mediaType === "image" ? (
-                <Image
-                  source={{ uri: loginScreenMedia.url }}
-                  className="h-full w-full"
-                  resizeMode="cover"
-                  onError={() =>
+        <ScrollView
+          contentContainerStyle={{ flexGrow: 1 }}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          <Animated.View className="flex-grow pb-3">
+            <View
+              className="relative w-full px-5"
+              style={{
+                height: heroHeight,
+                marginTop: 4,
+              }}
+            >
+              <View className="h-full w-full overflow-hidden rounded-[28px]">
+                {loginScreenMedia?.mediaType === "video" ? (
+                  <LoginScreenVideo
+                    key={loginScreenMedia.url}
+                    uri={loginScreenMedia.url}
+                    onError={handleLoginMediaError}
+                  />
+                ) : loginScreenMedia?.mediaType === "image" ? (
+                  <Image
+                    source={{ uri: loginScreenMedia.url }}
+                    className="h-full w-full"
+                    resizeMode="cover"
+                    onError={() =>
                     handleLoginMediaError("Unable to load login screen media.")
                   }
-                />
-              ) : (
-                <View
-                  className="h-full w-full items-center justify-center px-6"
-                  style={{ backgroundColor: theme.card }}
-                >
-                  {!currentLoginMediaResult ? (
-                    <ActivityIndicator color={theme.primary} />
-                  ) : (
-                    <Text
-                      className="text-center text-sm"
-                      style={{ color: theme.muted }}
-                    >
-                      {loginMediaError || "Login screen media is unavailable."}
-                    </Text>
-                  )}
-                </View>
-              )}
-            </View>
-          </View>
-
-          <Animated.View
-            className="px-5"
-            style={{ marginTop: keyboardVisible ? 18 : 34 }}
-          >
-            <Text className="text-2xl font-bold" style={{ color: theme.text }}>
-              Delicious food,{"\n"}
-              <Text style={{ color: theme.primary }}>crafted for you.</Text>
-            </Text>
-
-            <View className="min-h-[20px] mb-1 justify-center">
-              {error ? (
-                <Animated.View
-                  entering={FadeIn.duration(200)}
-                  exiting={FadeOut.duration(150)}
-                >
-                  <Text
-                    className="text-xs font-medium ml-1"
-                    style={{ color: theme.danger }}
-                  >
-                    {error}
-                  </Text>
-                </Animated.View>
-              ) : null}
-            </View>
-
-            <Card variant="default" className="p-3">
-              <Text
-                className="mb-1 text-[11px] font-medium"
-                style={{ color: theme.text }}
-              >
-                Get Started With Your Whatsapp Number
-              </Text>
-              <Input
-                ref={inputRef}
-                placeholder="Enter mobile number"
-                value={phone}
-                onChangeText={(text) => {
-                  const numericText = text.replace(/[^0-9]/g, "");
-                  otpRequestVersion.current += 1;
-                  setPhone(numericText);
-                  setError("");
-                }}
-                keyboardType={"number-pad" as any}
-                maxLength={10}
-                editable
-                autoFocus
-                prefix={
+                  />
+                ) : (
                   <View
-                    className="flex-row items-center border-r pr-3 mr-1"
-                    style={{ borderRightColor: theme.border }}
+                    className="h-full w-full items-center justify-center px-6"
+                    style={{ backgroundColor: theme.card }}
                   >
-                    <Text className="text-lg mr-2">🇮🇳</Text>
-                    <Text
-                      className="text-sm font-semibold"
-                      style={{ color: theme.text }}
-                    >
-                      +91
-                    </Text>
+                    {!currentLoginMediaResult ? (
+                      <ActivityIndicator color={theme.primary} />
+                    ) : (
+                      <Text
+                        className="text-center text-sm"
+                        style={{ color: theme.muted }}
+                      >
+                        {loginMediaError || "Login screen media is unavailable."}
+                      </Text>
+                    )}
                   </View>
-                }
-              />
-
-              <Button
-                title="Continue"
-                onPress={handleSendOtp}
-                loading={loading}
-                disabled={phone.length !== 10}
-                className="py-2.5 mt-1"
-              />
-            </Card>
-
-            <Pressable
-              onPress={handleSkip}
-              className="mt-2 py-2 self-center px-4"
-            >
-              <Text
-                className="text-lg font-semibold"
-                style={{ color: theme.muted }}
-              >
-                Skip for now <Text style={{ color: theme.primary }}>→</Text>
-              </Text>
-            </Pressable>
-
-            {keyboardVisible ? (
-              <View className="mt-0.5">{legalNotice}</View>
-            ) : null}
-          </Animated.View>
-
-          {!keyboardVisible ? (
-            <View
-              className="pt-1"
-              style={{ marginTop: "auto", paddingBottom: insets.bottom + 8 }}
-            >
-              {legalNotice}
+                )}
+              </View>
             </View>
-          ) : (
-            <View style={{ height: insets.bottom + 8 }} />
-          )}
-        </Animated.View>
-      </KeyboardAwareScrollView>
+
+            <Animated.View
+              className="px-5"
+              style={{ marginTop: keyboardVisible ? 18 : 34 }}
+            >
+              <Text className="text-2xl font-bold" style={{ color: theme.text }}>
+                Delicious food,{"\n"}
+                <Text style={{ color: theme.primary }}>crafted for you.</Text>
+              </Text>
+
+              <View className="min-h-[20px] mb-1 justify-center">
+                {error ? (
+                  <Animated.View
+                    entering={FadeIn.duration(200)}
+                    exiting={FadeOut.duration(150)}
+                  >
+                    <Text
+                      className="text-xs font-medium ml-1"
+                      style={{ color: theme.danger }}
+                    >
+                      {error}
+                    </Text>
+                  </Animated.View>
+                ) : null}
+              </View>
+
+              <Card variant="default" className="p-3">
+                <Text
+                  className="mb-1 text-[11px] font-medium"
+                  style={{ color: theme.text }}
+                >
+                  Get Started With Your Whatsapp Number
+                </Text>
+                <Input
+                  ref={inputRef}
+                  placeholder="Enter mobile number"
+                  value={phone}
+                  onChangeText={(text) => {
+                    const numericText = text.replace(/[^0-9]/g, "");
+                    otpRequestVersion.current += 1;
+                    setPhone(numericText);
+                    setError("");
+                  }}
+                  keyboardType={"number-pad" as any}
+                  maxLength={10}
+                  editable
+                  prefix={
+                    <View
+                      className="flex-row items-center border-r pr-3 mr-1"
+                      style={{ borderRightColor: theme.border }}
+                    >
+                      <Text className="text-lg mr-2">🇮🇳</Text>
+                      <Text
+                        className="text-sm font-semibold"
+                        style={{ color: theme.text }}
+                      >
+                        +91
+                      </Text>
+                    </View>
+                  }
+                />
+
+                <Button
+                  title="Continue"
+                  onPress={handleSendOtp}
+                  loading={loading}
+                  disabled={phone.length !== 10}
+                  className="py-2.5 mt-1"
+                />
+              </Card>
+
+              <Pressable
+                onPress={handleSkip}
+                className="mt-2 py-2 self-center px-4"
+              >
+                <Text
+                  className="text-lg font-semibold"
+                  style={{ color: theme.muted }}
+                >
+                  Skip for now <Text style={{ color: theme.primary }}>→</Text>
+                </Text>
+              </Pressable>
+
+              {keyboardVisible ? (
+                <View className="mt-0.5">{legalNotice}</View>
+              ) : null}
+            </Animated.View>
+
+            {!keyboardVisible ? (
+              <View
+                className="pt-1"
+                style={{ marginTop: "auto", paddingBottom: insets.bottom + 8 }}
+              >
+                {legalNotice}
+              </View>
+            ) : (
+              <View style={{ height: insets.bottom + 8 }} />
+            )}
+          </Animated.View>
+        </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }

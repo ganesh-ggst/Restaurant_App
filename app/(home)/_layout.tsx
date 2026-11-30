@@ -43,9 +43,11 @@ import Animated, {
   useAnimatedStyle,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { FREE_DELIVERY_MINIMUM } from "../../constants/order";
 
 import ViewCartButton from "../../components/home/ViewCartButton";
 import { FavoritesContext, OrderContext } from "../../contexts/HomeContext";
+import { useAutoRefresh } from "../../hooks/useAutoRefresh";
 import { useAppTheme } from "../../hooks/useAppTheme";
 import { api } from "../../services/api";
 import { authApi } from "../../services/api/auth";
@@ -534,6 +536,17 @@ function toCartCardItems(
         ? toMenuCardItem(cartItem.menuItemId, [])
         : undefined);
     const addons = cartItem.selectedCustomizations || [];
+    const customizationDetails = getCartCustomizationDetails(
+      addons,
+      menuItem?.customizationGroups,
+    );
+    const unitPrice = menuItem
+      ? getNumericPrice(menuItem.price) +
+        customizationDetails.reduce(
+          (total, customization) => total + (customization.price || 0),
+          0,
+        )
+      : cartItem.unitPrice ?? 0;
 
     return {
       ...(menuItem || {}),
@@ -541,17 +554,44 @@ function toCartCardItems(
       cartItemId: cartItem._id,
       name: cartItem.name || menuItem?.name || "Menu item",
       image: cartItem.imageUrl || menuItem?.image || "",
-      price: `₹${cartItem.unitPrice ?? menuItem?.price ?? 0}`,
+      price: `₹${formatPrice(unitPrice)}`,
       quantity: cartItem.quantity,
-      total: cartItem.itemTotal,
+      total: Math.round(unitPrice * cartItem.quantity * 100) / 100,
       addons,
-      customizationDetails: getCartCustomizationDetails(
-        addons,
-        menuItem?.customizationGroups,
-      ),
+      customizationDetails,
       isVeg: menuItem?.isVeg ?? false,
     };
   });
+}
+
+function repriceCartCardItems(
+  cartItems: any[],
+  menuItems: ReturnType<typeof toMenuCardItem>[],
+): any[] {
+  let changed = false;
+  const updatedItems = cartItems.map((cartItem) => {
+    const menuItem = menuItems.find((item) => item.id === cartItem.id);
+    if (!menuItem) return cartItem;
+
+    const customizationDetails = getCartCustomizationDetails(
+      cartItem.addons || [],
+      menuItem.customizationGroups,
+    );
+    const unitPrice =
+      getNumericPrice(menuItem.price) +
+      customizationDetails.reduce(
+        (total, customization) => total + (customization.price || 0),
+        0,
+      );
+    const price = `₹${formatPrice(unitPrice)}`;
+    const total = Math.round(unitPrice * cartItem.quantity * 100) / 100;
+    if (cartItem.price === price && cartItem.total === total) return cartItem;
+
+    changed = true;
+    return { ...cartItem, price, total, customizationDetails };
+  });
+
+  return changed ? updatedItems : cartItems;
 }
 
 function getFavoriteIds(favorites: unknown[]): string[] {
@@ -890,14 +930,97 @@ export default function HomeLayout() {
   >(null);
   const [showDineInCartModal, setShowDineInCartModal] = useState(false);
 
-  const activeCart =
-    mode === "Delivery" && activeBranch
-      ? deliveryCartsByBranch[activeBranch.id] || []
-      : carts[mode] || [];
+  const activeCart = useMemo(
+    () => {
+      const cartItems =
+        mode === "Delivery" && activeBranch
+          ? deliveryCartsByBranch[activeBranch.id] || []
+          : carts[mode] || [];
+      return activeBranch?.id &&
+        menuItemsLoadedForBranchId === activeBranch.id
+        ? repriceCartCardItems(cartItems, menuItems)
+        : cartItems;
+    },
+    [
+      activeBranch?.id,
+      carts,
+      deliveryCartsByBranch,
+      menuItems,
+      menuItemsLoadedForBranchId,
+      mode,
+    ],
+  );
   const activeCartTotalItems = activeCart.reduce(
     (sum: number, item: any) => sum + item.quantity,
     0,
   );
+  const activeCartOfferProgress = useMemo(() => {
+    const offer = offers.find((candidate: CustomerOffer) => {
+      if (!candidate.isActive) return false;
+      const applicableIds = new Set(
+        (candidate.applicableMenuItemIds || []).map(String),
+      );
+      return activeCart.some(
+        (cartItem: any) =>
+          candidate.appliesToAllItems === true ||
+          applicableIds.has(String(cartItem.id)),
+      );
+    });
+    const getSubtotal = (items: any[]) =>
+      items.reduce((subtotal: number, cartItem: any) => {
+        const total = Number(cartItem.total);
+        const hasItemTotal =
+          cartItem.total !== null &&
+          cartItem.total !== undefined &&
+          Number.isFinite(total);
+        const unitPrice =
+          Number(String(cartItem.price || "").replace(/[^\d.]/g, "")) || 0;
+        return (
+          subtotal +
+          (hasItemTotal ? total : unitPrice * Number(cartItem.quantity || 0))
+        );
+      }, 0);
+    const cartSubtotal = getSubtotal(activeCart);
+
+    if (offer) {
+      const applicableIds = new Set(
+        (offer.applicableMenuItemIds || []).map(String),
+      );
+      const eligibleItems = activeCart.filter(
+        (cartItem: any) =>
+          offer.appliesToAllItems === true ||
+          applicableIds.has(String(cartItem.id)),
+      );
+      const eligibleSubtotal = getSubtotal(eligibleItems);
+      const requiredAmount = Math.max(0, Number(offer.minOrderAmount) || 0);
+      const unlocked = eligibleSubtotal >= requiredAmount;
+
+      return {
+        kind: "offer" as const,
+        title:
+          (offer.title.trim() || offer.code).replace(/^unlock\s+/i, ""),
+        remainingAmount: Math.max(requiredAmount - eligibleSubtotal, 0),
+        progress:
+          requiredAmount > 0
+            ? Math.min(eligibleSubtotal / requiredAmount, 1)
+            : 1,
+        unlocked,
+      };
+    }
+
+    const deliverySubtotal = cartPricing?.subtotal ?? cartSubtotal;
+    if (mode !== "Delivery" || deliverySubtotal >= FREE_DELIVERY_MINIMUM) {
+      return null;
+    }
+
+    return {
+      kind: "free-delivery" as const,
+      title: "Free delivery",
+      remainingAmount: FREE_DELIVERY_MINIMUM - deliverySubtotal,
+      progress: Math.min(deliverySubtotal / FREE_DELIVERY_MINIMUM, 1),
+      unlocked: false,
+    };
+  }, [activeCart, cartPricing?.subtotal, mode, offers]);
 
   const updateActiveCart = useCallback(
     (items: any[]) => {
@@ -933,10 +1056,20 @@ export default function HomeLayout() {
     [updateActiveCart],
   );
 
-  const promptGuestSignUp = () => {
+  const promptGuestSignUp = async () => {
+    if (activeBranch?.id && isOrderMode(mode)) {
+      await writeGuestCartSnapshot({
+        mode,
+        branchId: activeBranch.id,
+        items: activeCart.filter((item) => item.localOnly === true),
+        branch: activeBranch,
+      });
+    }
     router.push({
       pathname: "/(auth)/login",
       params: {
+        continueToCart: "true",
+        ...(isOrderMode(mode) ? { cartMode: mode } : {}),
         ...(activeBranch?.id ? { branchId: activeBranch.id } : {}),
       },
     });
@@ -1078,7 +1211,10 @@ export default function HomeLayout() {
       const currentBranch = activeBranchRef.current;
       if (
         !currentBranch ||
-        !options.some((branch: any) => branch.id === currentBranch.id && isEligible(branch))
+        !options.some(
+          (branch: any) =>
+            branch.id === currentBranch.id && isOnlineBranch(branch),
+        )
       ) {
         void savedBranchPromise.then((savedBranchId) => {
           if (
@@ -1092,7 +1228,7 @@ export default function HomeLayout() {
             latestBranch &&
             options.some(
               (branch: any) =>
-                branch.id === latestBranch.id && isEligible(branch),
+                branch.id === latestBranch.id && isOnlineBranch(branch),
             )
           ) {
             return;
@@ -1373,12 +1509,17 @@ export default function HomeLayout() {
           branchOptions.find(
             (branch) =>
               branch.id === currentBranch?.id &&
-              ((isGuest && branchSelectionVersionAtLoad > 0) ||
-                isBranchEligible(branch)),
+              (currentMode === "Delivery"
+                ? isOnlineBranch(branch)
+                : (isGuest && branchSelectionVersionAtLoad > 0) ||
+                  isBranchEligible(branch)),
           ) ||
           branchOptions.find(
             (branch) =>
-              branch.id === savedBranchId && isBranchEligible(branch),
+              branch.id === savedBranchId &&
+              (currentMode === "Delivery"
+                ? isOnlineBranch(branch)
+                : isBranchEligible(branch)),
           ) ||
           chooseNearestOnlineBranch(
             eligibleBranches,
@@ -1574,6 +1715,106 @@ export default function HomeLayout() {
       setIsRefreshingHome(false);
     }
   }, [loadUserData]);
+
+  const refreshCatalogData = useCallback(async () => {
+    const branch = activeBranchRef.current;
+    if (!branch?.id || !branch.isActive || branch.isOnline === false) return;
+
+    const currentMode = modeRef.current;
+    const addressId =
+      currentMode === "Delivery" ? activeAddressRef.current?.id : undefined;
+    const fulfillmentType =
+      currentMode === "Delivery"
+        ? "delivery"
+        : currentMode === "Takeaway"
+          ? "takeaway"
+          : "dine-in";
+    const isCurrentRequest = () =>
+        activeBranchRef.current?.id === branch.id &&
+        modeRef.current === currentMode &&
+        (currentMode !== "Delivery" ||
+          activeAddressRef.current?.id === addressId);
+
+    const categoriesRequest = api
+        .getCategories(true)
+        .then((loadedCategories) => {
+          if (!isCurrentRequest()) return;
+          const currentCategories = loadedCategories
+            .filter((category) => category.isActive)
+            .sort(
+              (first, second) =>
+                (first.sortOrder || 0) - (second.sortOrder || 0),
+            )
+            .map((category) => ({ ...category, id: category._id }));
+          categoriesRef.current = currentCategories;
+          setCategories(currentCategories);
+        })
+        .catch((error: unknown) => {
+          console.warn("Unable to auto-refresh menu categories.", error);
+        });
+
+    const offersRequest = api
+        .getOffers(true)
+        .then((loadedOffers) => {
+          if (!isCurrentRequest()) return;
+          setOffersLoaded(true);
+          setOffersLoadError(false);
+          setOffers(
+            loadedOffers
+              .filter((offer) => offer.isActive)
+              .map((offer) => ({
+                ...offer,
+                id: offer.id || offer._id || "",
+                subtitle: offer.description || "",
+                image: offer.imageUrl || "",
+              })),
+          );
+        })
+        .catch((error: unknown) => {
+          console.warn("Unable to auto-refresh offers.", error);
+        });
+
+    const menuRequest = api
+        .getMenuItems(
+          {
+            branchId: branch.id,
+            address: addressId,
+            fulfillmentType,
+            stock: "all",
+          },
+          true,
+        )
+        .then((loadedMenuItems) => {
+          if (!isCurrentRequest()) return;
+          rawMenuItemsRef.current = loadedMenuItems;
+          rawMenuBranchIdRef.current = branch.id;
+          const mapped = mapMenuCardItems(
+            loadedMenuItems,
+            categoriesRef.current,
+            menuCardItemsCache.current,
+          );
+          menuCardItemsCache.current = mapped.cache;
+          menuItemsRef.current = mapped.items;
+          setMenuItems(mapped.items);
+          setMenuItemsLoadedForBranchId(branch.id);
+          setMenuItemsLoadError(false);
+        })
+        .catch((error: unknown) => {
+          console.warn("Unable to auto-refresh the branch menu.", error);
+        });
+
+    await Promise.all([categoriesRequest, offersRequest, menuRequest]);
+  }, []);
+
+  useAutoRefresh(
+    refreshCatalogData,
+    !isDeliveryCartScreen &&
+      !isProfileScreen &&
+      Boolean(activeBranch?.id) &&
+      menuItemsLoadedForBranchId === activeBranch?.id,
+    60_000,
+    true,
+  );
 
   useEffect(() => {
     modeRef.current = mode;
@@ -1812,7 +2053,7 @@ export default function HomeLayout() {
         getCartContext(branchId, mode, activeAddress?.id),
         true,
       );
-      const cartItems = toCartCardItems(cart, menuItems);
+      const cartItems = toCartCardItems(cart, menuItemsRef.current);
       const cartBranchId = cart.branchId || branchId;
       setCarts({
         Delivery: cartItems,
@@ -1831,7 +2072,7 @@ export default function HomeLayout() {
       setCartPricing(cart.pricing);
       setCartLoaded(true);
     },
-    [activeAddress?.id, activeBranch?.id, menuItems, mode],
+    [activeAddress?.id, activeBranch?.id, mode],
   );
 
   const replaceServerCart = async (branchId: string, items: any[]) => {
@@ -1876,11 +2117,11 @@ export default function HomeLayout() {
     }
     if (
       mode === "Delivery" &&
-      !isDeliveryBranchEligible(branch, activeAddressLocation)
+      (!branch.isActive || branch.isOnline === false)
     ) {
       Alert.alert(
-        "Branch Unavailable for Delivery",
-        "Choose an active branch within 5 km of your delivery address.",
+        "Branch Unavailable",
+        "Choose an active restaurant branch that is currently online.",
       );
       return;
     }
@@ -1947,7 +2188,7 @@ export default function HomeLayout() {
 
   const previewCheckout = async (offerCode?: string) => {
     if (isGuest) {
-      promptGuestSignUp();
+      await promptGuestSignUp();
       return null;
     }
     const addressId = mode === "Delivery" ? activeAddress?.id : undefined;
@@ -1977,7 +2218,7 @@ export default function HomeLayout() {
     total?: number,
   ) => {
     if (isGuest) {
-      promptGuestSignUp();
+      await promptGuestSignUp();
       return null;
     }
     if (!activeBranch?.id) {
@@ -2069,8 +2310,8 @@ export default function HomeLayout() {
     addons: CustomerCustomizationSelection[],
     totalAmount: number,
   ): Promise<boolean> => {
-    if (isGuest) {
-      if (mode === "Dine-in" && dineInCartState === "waiting") {
+    if (isGuest || (mode === "Delivery" && !activeAddress?.id)) {
+      if (isGuest && mode === "Dine-in" && dineInCartState === "waiting") {
         Alert.alert("Order Being Submitted", "Please wait for the order to finish.");
         return false;
       }
@@ -2089,6 +2330,29 @@ export default function HomeLayout() {
       }
 
       const normalizedId = String(menuItemId);
+      const availableQuantity = Number(item?.availableQuantity);
+      const hasInventoryCount =
+        item?.availableQuantity !== null &&
+        item?.availableQuantity !== undefined &&
+        Number.isFinite(availableQuantity);
+      const quantityAlreadyInCart = activeCart
+        .filter((cartItem) => cartItem.id === normalizedId)
+        .reduce((sum, cartItem) => sum + cartItem.quantity, 0);
+      if (
+        quantity > 0 &&
+        hasInventoryCount &&
+        quantityAlreadyInCart + quantity >
+          Math.max(0, Math.floor(availableQuantity))
+      ) {
+        Alert.alert(
+          "Stock limit reached",
+          `Only ${
+            Math.max(0, Math.floor(availableQuantity) - quantityAlreadyInCart)
+          } item(s) remain in stock.`,
+        );
+        return false;
+      }
+
       const customizationKey = getCartCustomizationKey(addons);
       const existing = activeCart.find(
         (cartItem) =>
@@ -2301,13 +2565,195 @@ export default function HomeLayout() {
     }
   };
 
+  const handleReplaceCartItemCustomization = async (
+    item: any,
+    targetCartItem: any,
+    quantity: number,
+    addons: CustomerCustomizationSelection[],
+    totalAmount: number,
+  ): Promise<boolean> => {
+    if (mode === "Dine-in" && dineInCartState === "waiting") {
+      Alert.alert("Order Being Submitted", "Please wait for the order to finish.");
+      return false;
+    }
+
+    const menuItemId = String(item?._id || item?.id || "");
+    const existing = activeCart.find(
+      (cartItem: any) =>
+        cartItem.id === menuItemId &&
+        cartItem.cartItemId === targetCartItem.cartItemId,
+    );
+    if (!existing?.cartItemId || existing.pendingSync) {
+      Alert.alert(
+        "Unable to Update Item",
+        "This cart item is no longer available. Refresh your cart and try again.",
+      );
+      return false;
+    }
+    if (item?.isAvailable !== true) {
+      Alert.alert("Unable to Update Item", "This item is out of stock.");
+      return false;
+    }
+
+    const availableQuantity = Number(item?.availableQuantity);
+    const hasInventoryCount =
+      item?.availableQuantity !== null &&
+      item?.availableQuantity !== undefined &&
+      Number.isFinite(availableQuantity);
+    const otherQuantity = activeCart
+      .filter(
+        (cartItem: any) =>
+          cartItem.id === menuItemId &&
+          cartItem.cartItemId !== existing.cartItemId,
+      )
+      .reduce(
+        (sum: number, cartItem: any) => sum + Number(cartItem.quantity || 0),
+        0,
+      );
+    if (
+      quantity <= 0 ||
+      (hasInventoryCount &&
+        otherQuantity + quantity > Math.max(0, Math.floor(availableQuantity)))
+    ) {
+      Alert.alert(
+        "Stock limit reached",
+        hasInventoryCount
+          ? `Only ${Math.max(
+              0,
+              Math.floor(availableQuantity) - otherQuantity,
+            )} item(s) remain in stock.`
+          : "Choose a valid quantity and try again.",
+      );
+      return false;
+    }
+
+    const customizationKey = getCartCustomizationKey(addons);
+    const replacementTotal = Number(totalAmount);
+    if (!Number.isFinite(replacementTotal)) {
+      Alert.alert(
+        "Unable to Update Item",
+        "The item total is invalid. Refresh the menu and try again.",
+      );
+      return false;
+    }
+    const replacementItem = {
+      ...existing,
+      ...item,
+      id: menuItemId,
+      cartItemId:
+        isGuest || existing.localOnly
+          ? `guest:${menuItemId}:${encodeURIComponent(customizationKey)}`
+          : existing.cartItemId,
+      name: item.name || existing.name || "Menu item",
+      image: item.image || item.imageUrl || existing.image || "",
+      price: `₹${formatPrice(replacementTotal / quantity)}`,
+      quantity,
+      total: replacementTotal,
+      addons,
+      customizationDetails: getCartCustomizationDetails(
+        addons,
+        item.customizationGroups,
+      ),
+      pendingSync: false,
+      localOnly: existing.localOnly || isGuest,
+    };
+
+    if (isGuest || existing.localOnly) {
+      const duplicate = activeCart.find(
+        (cartItem: any) =>
+          cartItem.id === menuItemId &&
+          cartItem.cartItemId !== existing.cartItemId &&
+          getCartCustomizationKey(cartItem.addons) === customizationKey,
+      );
+      const cartWithoutOldItem = activeCart.filter(
+        (cartItem: any) => cartItem.cartItemId !== existing.cartItemId,
+      );
+      if (duplicate) {
+        updateActiveCart(
+          cartWithoutOldItem.map((cartItem: any) =>
+            cartItem.cartItemId === duplicate.cartItemId
+              ? {
+                  ...cartItem,
+                  quantity: cartItem.quantity + quantity,
+                  total: Number(cartItem.total || 0) + replacementTotal,
+                }
+              : cartItem,
+          ),
+        );
+      } else {
+        updateActiveCart([...cartWithoutOldItem, replacementItem]);
+      }
+      return true;
+    }
+
+    const branchId = activeBranch?.id;
+    if (!branchId) {
+      Alert.alert(
+        "Unable to Update Item",
+        "Choose a restaurant branch before editing this item.",
+      );
+      return false;
+    }
+
+    let cartContext: CustomerCartContext;
+    try {
+      cartContext = getCartContext(branchId, mode, activeAddress?.id);
+    } catch (error) {
+      Alert.alert(
+        "Unable to Update Item",
+        error instanceof Error ? error.message : "Please try again.",
+      );
+      return false;
+    }
+
+    pendingCartMutations.current += 1;
+    try {
+      await api.removeCartItem(existing.cartItemId, cartContext);
+      try {
+        await api.addCartItem({
+          menuItemId,
+          quantity,
+          selectedCustomizations: addons,
+          ...cartContext,
+        });
+      } catch (addError) {
+        try {
+          await api.addCartItem({
+            menuItemId,
+            quantity: existing.quantity,
+            selectedCustomizations: existing.addons || [],
+            ...cartContext,
+          });
+        } catch (restoreError) {
+          throw new Error(
+            `The new customization could not be saved, and the previous item could not be restored. ${
+              restoreError instanceof Error
+                ? restoreError.message
+                : "Please refresh your cart."
+            }`,
+          );
+        }
+        throw addError;
+      }
+      return true;
+    } catch (error) {
+      Alert.alert(
+        "Unable to Update Customization",
+        error instanceof Error ? error.message : "Please try again.",
+      );
+      return false;
+    } finally {
+      finishCartMutation(branchId);
+    }
+  };
+
   const handleDecrementCartItem = async (
     itemId: string,
     targetCartItemId?: string,
-  ) => {
+  ): Promise<boolean> => {
     if (mode === "Dine-in" && dineInCartState === "waiting") {
       Alert.alert("Order Being Submitted", "Please wait for the order to finish.");
-      return;
+      return false;
     }
     const matchingItems = activeCart.filter(
       (cartItem) => cartItem.id === itemId,
@@ -2320,8 +2766,8 @@ export default function HomeLayout() {
           (cartItem) =>
             !Array.isArray(cartItem.addons) || cartItem.addons.length === 0,
         ) || matchingItems[0];
-    if (!existing?.cartItemId) return;
-    if (existing.pendingSync) return;
+    if (!existing?.cartItemId) return false;
+    if (existing.pendingSync) return false;
     if (isGuest || existing.localOnly) {
         const updatedQuantity = existing.quantity - 1;
         const unitTotal =
@@ -2342,15 +2788,18 @@ export default function HomeLayout() {
               );
         updateActiveCart(nextCart);
         closeDineInCartModalIfEmpty(activeCartTotalItems - 1);
-        return;
+        return true;
     }
     const branchId = activeBranch?.id;
-    if (!branchId || (mode === "Delivery" && !activeAddress?.id)) {
+    if (
+      !branchId ||
+      (mode === "Delivery" && !activeAddress?.id && !existing?.localOnly)
+    ) {
       Alert.alert(
         "Unable to Update Cart",
         "Choose a restaurant branch and delivery address before updating your cart.",
       );
-      return;
+      return false;
     }
     const cartContext = getCartContext(branchId, mode, activeAddress?.id);
     const updatedQuantity = existing.quantity - 1;
@@ -2375,6 +2824,7 @@ export default function HomeLayout() {
     updateActiveCart(nextCart);
     closeDineInCartModalIfEmpty(activeCartTotalItems - 1);
     pendingCartMutations.current += 1;
+    let updated = true;
     try {
       if (updatedQuantity > 0) {
         await measureHomeRequest(
@@ -2397,9 +2847,11 @@ export default function HomeLayout() {
         "Unable to Update Cart",
         error instanceof Error ? error.message : "Please try again.",
       );
+      updated = false;
     } finally {
       finishCartMutation(branchId);
     }
+    return updated;
   };
 
   const removeCouponIfNoEligibleItems = async (
@@ -2856,10 +3308,12 @@ export default function HomeLayout() {
               featuredReelsLoadedForBranchId === activeBranch.id,
           ),
           refreshHomeData,
+          refreshCatalogData,
           isRefreshingHome,
           branches,
           branchesLoaded,
           addresses,
+          setAddresses,
           cartPricing,
           deliveryOptionByBranch,
           cartLoaded,
@@ -2876,6 +3330,7 @@ export default function HomeLayout() {
           setActiveBranchForDineInSession: setActiveBranch,
           handleAddToCart,
           handleDecrementCartItem,
+          handleReplaceCartItemCustomization,
           handleRemoveCartItems,
           activeTable,
           setActiveTable,
@@ -2916,6 +3371,7 @@ export default function HomeLayout() {
               <ViewCartButton
                 orderMode={mode}
                 activeCartTotalItems={activeCartTotalItems}
+                offerProgress={activeCartOfferProgress}
                 dineInCartState={dineInCartState}
                 submissionPhase={dineInSubmissionPhase}
                 submissionCountdown={formatCountdown(
@@ -2935,16 +3391,11 @@ export default function HomeLayout() {
                         branch: activeBranch,
                       });
                     }
-                    router.push({
-                      pathname: "/(auth)/login",
-                      params: {
-                        continueToCart: "true",
-                        cartMode: mode,
-                        ...(activeBranch?.id
-                          ? { branchId: activeBranch.id }
-                          : {}),
-                      },
-                    });
+                    if (mode === "Dine-in") {
+                      setShowDineInCartModal(true);
+                    } else {
+                      router.push("/(home)/delivery-cart");
+                    }
                     return;
                   }
                   if (mode === "Dine-in") {

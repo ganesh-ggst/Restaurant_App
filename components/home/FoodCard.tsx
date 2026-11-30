@@ -23,15 +23,10 @@ import {
   View,
 } from "react-native";
 import Animated, {
-  Extrapolation,
-  interpolate,
-  runOnJS,
   useAnimatedStyle,
   useSharedValue,
-  withDelay,
   withSequence,
   withSpring,
-  withTiming,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFavorites } from "../../contexts/HomeContext";
@@ -45,7 +40,7 @@ import {
   getRandomCustomTagIcon,
 } from "../../utils/menu-tags";
 
-const { width } = Dimensions.get("window");
+const { width, height: screenHeight } = Dimensions.get("window");
 const EMPTY_CUSTOMIZATION_GROUPS: NonNullable<
   CustomerMenuItem["customizationGroups"]
 > = [];
@@ -128,61 +123,76 @@ interface FoodCardProps {
   item: any;
   widthOverride?: number;
   cartQuantity?: number;
+  cartItems?: FoodCardCartLine[];
+  allCartItems?: FoodCardCartLine[];
   onAddToCart?: (
     qty: number,
     addons: CustomerCustomizationSelection[],
     total: number,
-  ) => void;
-  onDecrement?: () => void;
+  ) => Promise<boolean> | boolean | void;
+  onAddCartItem?: (
+    menuItem: FoodCardCartLine,
+    qty: number,
+    addons: CustomerCustomizationSelection[],
+    total: number,
+  ) => Promise<boolean> | boolean | void;
+  onDecrement?: (
+    cartItemId?: string,
+  ) => Promise<boolean> | boolean | void;
+  onDecrementCartItem?: (
+    itemId: string,
+    cartItemId?: string,
+  ) => Promise<boolean> | boolean | void;
+  onReplaceCartItem?: (
+    cartItem: FoodCardCartLine,
+    quantity: number,
+    addons: CustomerCustomizationSelection[],
+    total: number,
+  ) => Promise<boolean>;
 }
 
-const StarParticle = ({ angle, progress, color }: any) => {
-  const animatedStyle = useAnimatedStyle(() => {
-    const distance = interpolate(
-      progress.value,
-      [0, 1],
-      [0, 80],
-      Extrapolation.CLAMP,
-    );
-    const opacity = interpolate(progress.value, [0, 0.2, 0.8, 1], [0, 1, 1, 0]);
-    const scale = interpolate(progress.value, [0, 0.5, 1], [0.2, 1, 0.2]);
-    const rotate = interpolate(progress.value, [0, 1], [0, 180]);
-
-    return {
-      opacity,
-      transform: [
-        { translateX: Math.cos(angle * (Math.PI / 180)) * distance },
-        { translateY: Math.sin(angle * (Math.PI / 180)) * distance },
-        { scale },
-        { rotate: `${rotate}deg` },
-      ],
-    };
-  });
-
-  return (
-    <Animated.View
-      className="absolute top-[40%] left-[45%] -z-10 pointer-events-none"
-      style={animatedStyle}
-    >
-      <Star size={24} color={color} fill={color} />
-    </Animated.View>
-  );
-};
+export interface FoodCardCartLine {
+  id?: string;
+  cartItemId?: string;
+  name?: string;
+  image?: string;
+  isAvailable?: boolean;
+  availableQuantity?: number | null;
+  quantity: number;
+  addons?: CustomerCustomizationSelection[];
+  total?: number;
+  customizationDetails?: {
+    groupName?: string;
+    name: string;
+    price?: number;
+  }[];
+  pendingSync?: boolean;
+}
 
 function FoodCard({
   item,
   widthOverride,
   cartQuantity = 0,
+  cartItems = [],
+  allCartItems = [],
   onAddToCart,
+  onAddCartItem,
   onDecrement,
+  onDecrementCartItem,
+  onReplaceCartItem,
 }: FoodCardProps) {
   const theme = useAppTheme();
   const insets = useSafeAreaInsets();
   const { favorites, toggleFavorite } = useFavorites();
 
   const [showDetails, setShowDetails] = useState(false);
-  const [showCustomization, setShowCustomization] = useState(false);
-  const [isAnimating, setIsAnimating] = useState(false);
+  const [showCartVariants, setShowCartVariants] = useState(false);
+  const [variantSheetMode, setVariantSheetMode] = useState<"add" | "remove">(
+    "add",
+  );
+  const [editingCartItem, setEditingCartItem] =
+    useState<FoodCardCartLine | null>(null);
+  const [isSavingCustomization, setIsSavingCustomization] = useState(false);
   const [fallbackCustomTagIcon] = useState(getRandomCustomTagIcon);
 
   const [customQty, setCustomQty] = useState(1);
@@ -193,7 +203,12 @@ function FoodCard({
     item.availableQuantity !== undefined &&
     Number.isFinite(availableQuantity);
   const maxAddableQuantity = hasInventoryCount
-    ? Math.max(0, Math.floor(availableQuantity) - cartQuantity)
+    ? Math.max(
+        0,
+        Math.floor(availableQuantity) -
+          cartQuantity +
+          (editingCartItem?.quantity || 0),
+      )
     : Number.POSITIVE_INFINITY;
   const isItemAvailable =
     item.isAvailable === true && (!hasInventoryCount || availableQuantity > 0);
@@ -254,25 +269,7 @@ function FoodCard({
 
   const isFav = favorites?.includes(item.id);
 
-  const cardScale = useSharedValue(1);
-  const cardTranslateY = useSharedValue(0);
-  const cardRotateY = useSharedValue(0);
-  const cardZIndex = useSharedValue(1);
-  const particleProgress = useSharedValue(0);
   const heartScale = useSharedValue(1);
-
-  const animatedCardStyle = useAnimatedStyle(() => {
-    return {
-      zIndex: cardZIndex.value,
-      elevation: cardZIndex.value * 10,
-      transform: [
-        { translateY: cardTranslateY.value },
-        { scale: cardScale.value },
-        { perspective: 1000 },
-        { rotateY: `${cardRotateY.value}deg` },
-      ],
-    };
-  });
 
   const animatedHeartStyle = useAnimatedStyle(() => ({
     transform: [{ scale: heartScale.value }],
@@ -289,45 +286,16 @@ function FoodCard({
 
   const handleCardPress = () => {
     if (!isItemAvailable) return;
-    if (isAnimating) return;
-    setIsAnimating(true);
-    cardZIndex.value = 100;
-
-    cardScale.value = withSequence(
-      withTiming(1.1, { duration: 150 }),
-      withTiming(1, { duration: 250 }),
-    );
-    cardTranslateY.value = withSequence(
-      withTiming(-15, { duration: 150 }),
-      withTiming(0, { duration: 250 }),
-    );
-
-    particleProgress.value = withDelay(150, withTiming(1, { duration: 500 }));
-
-    cardRotateY.value = withTiming(360, { duration: 500 }, () => {
-      runOnJS(setShowDetails)(true);
-      runOnJS(setIsAnimating)(false);
-    });
+    setEditingCartItem(null);
+    setCustomQty(1);
+    setSelectedAddons([]);
+    setShowDetails(true);
   };
 
   const handleCloseDetails = () => {
     setShowDetails(false);
-    setTimeout(() => {
-      cardRotateY.value = 0;
-      cardZIndex.value = 1;
-      particleProgress.value = 0;
-      setActiveImageIndex(0);
-    }, 400);
-  };
-
-  const openCustomization = () => {
-    if (!isItemAvailable || maxAddableQuantity <= 0) {
-      Alert.alert("Out of stock", "There is no remaining stock for this item.");
-      return;
-    }
-    setCustomQty(1);
-    setSelectedAddons([]);
-    setShowCustomization(true);
+    setEditingCartItem(null);
+    setActiveImageIndex(0);
   };
 
   const increaseCustomQty = () => {
@@ -353,6 +321,98 @@ function FoodCard({
 
   const getBasePrice = () =>
     Number(String(item.price).replace(/[^\d.]/g, "")) || 0;
+  const handleQuickAdd = () => {
+    if (!isItemAvailable || maxAddableQuantity <= 0) return;
+    if (cartQuantity > 0 && customizationOptions.length > 0) {
+      setVariantSheetMode("add");
+      setShowCartVariants(true);
+      return;
+    }
+    if (customizationOptions.length > 0) {
+      handleCardPress();
+      return;
+    }
+    onAddToCart?.(1, [], getBasePrice());
+  };
+
+  const openCustomization = (cartItem?: FoodCardCartLine) => {
+    const selectedOptionKeys = cartItem
+      ? customizationOptions
+          .filter((option: any) =>
+            (cartItem.addons || []).some(
+              (selection) =>
+                selection.groupId === option.group._id &&
+                option._id &&
+                selection.optionIds.includes(option._id),
+            ),
+          )
+          .map((option: any) => option.key)
+      : [];
+    setEditingCartItem(cartItem || null);
+    setCustomQty(cartItem?.quantity || 1);
+    setSelectedAddons(selectedOptionKeys);
+    setShowCartVariants(false);
+    setShowDetails(true);
+  };
+
+  const visibleCartItems: FoodCardCartLine[] =
+    cartItems.length > 0
+      ? cartItems
+      : cartQuantity > 0
+        ? [
+            {
+              quantity: cartQuantity,
+              addons: [],
+              total: getBasePrice() * cartQuantity,
+            },
+          ]
+        : [];
+  const variantCartItems =
+    allCartItems.length > 0 ? allCartItems : visibleCartItems;
+  const getCartItemLabel = (cartItem: FoodCardCartLine) => {
+    const names = (cartItem.customizationDetails || [])
+      .map((customization) => customization.name)
+      .filter(Boolean);
+    return names.length > 0 ? names.join(", ") : "Regular";
+  };
+  const getCartItemAddableQuantity = (cartItem: FoodCardCartLine) => {
+    if (!cartItem.id || String(cartItem.id) === String(item.id)) {
+      return maxAddableQuantity;
+    }
+
+    const availableQuantity = Number(cartItem.availableQuantity);
+    const hasInventoryCount =
+      cartItem.availableQuantity !== null &&
+      cartItem.availableQuantity !== undefined &&
+      Number.isFinite(availableQuantity);
+    if (!hasInventoryCount) return cartItem.isAvailable === false ? 0 : Infinity;
+
+    const quantityInCart = allCartItems
+      .filter((line) => String(line.id) === String(cartItem.id))
+      .reduce((sum, line) => sum + line.quantity, 0);
+    return Math.max(0, Math.floor(availableQuantity) - quantityInCart);
+  };
+  const addCartVariant = (cartItem: FoodCardCartLine) => {
+    const addableQuantity = getCartItemAddableQuantity(cartItem);
+    if (addableQuantity <= 0) {
+      Alert.alert(
+        "Stock limit reached",
+        `There is no remaining stock for ${cartItem.name || item.name}.`,
+      );
+      return;
+    }
+
+    const total = Number(cartItem.total);
+    const unitTotal =
+      Number.isFinite(total) && cartItem.quantity > 0
+        ? total / cartItem.quantity
+        : getBasePrice();
+    if (String(cartItem.id || item.id) === String(item.id)) {
+      void onAddToCart?.(1, cartItem.addons || [], unitTotal);
+      return;
+    }
+    void onAddCartItem?.(cartItem, 1, cartItem.addons || [], unitTotal);
+  };
   const compareAtPrice = Number(item.compareAtPrice);
   const hasOfferPrice =
     Number.isFinite(compareAtPrice) && compareAtPrice > getBasePrice();
@@ -408,7 +468,7 @@ function FoodCard({
         : [];
     });
 
-  const handleAddCustomizedItem = () => {
+  const handleAddCustomizedItem = async () => {
     if (customQty > maxAddableQuantity) {
       Alert.alert(
         "Stock limit reached",
@@ -452,32 +512,45 @@ function FoodCard({
       return;
     }
 
-    onAddToCart?.(customQty, selectedCustomizations, calculateTotal());
-    setShowCustomization(false);
+    setIsSavingCustomization(true);
+    try {
+      if (editingCartItem) {
+        if (!onReplaceCartItem) {
+          Alert.alert(
+            "Unable to Update Item",
+            "Please close this screen and try editing the item again.",
+          );
+          return;
+        }
+        const updated = await onReplaceCartItem(
+          editingCartItem,
+          customQty,
+          selectedCustomizations,
+          calculateTotal(),
+        );
+        if (updated) {
+          handleCloseDetails();
+          setShowCartVariants(true);
+        }
+        return;
+      }
+
+      const added = await onAddToCart?.(
+        customQty,
+        selectedCustomizations,
+        calculateTotal(),
+      );
+      if (added !== false) handleCloseDetails();
+    } finally {
+      setIsSavingCustomization(false);
+    }
   };
 
   return (
     <View style={{ width: widthOverride ?? "100%" }} className="relative mb-4">
-      {isAnimating &&
-        [0, 45, 90, 135, 180, 225, 270, 315].map((angle, i) => (
-          <StarParticle
-            key={i}
-            angle={angle}
-            progress={particleProgress}
-            color={i % 2 === 0 ? "#EAB308" : theme.primary}
-          />
-        ))}
-
       <Pressable onPress={handleCardPress} disabled={!isItemAvailable}>
-        <Animated.View
-          style={[
-            {
-              backgroundColor: isItemAvailable ? theme.card : theme.bg,
-              borderColor: isItemAvailable ? theme.border : theme.border,
-              opacity: isItemAvailable ? 1 : 0.9,
-            },
-            animatedCardStyle,
-          ]}
+        <View
+          style={{ backgroundColor: theme.card, borderColor: theme.border }}
           className="border rounded-[24px] overflow-hidden"
         >
           <View className="relative h-36 w-full">
@@ -486,6 +559,7 @@ function FoodCard({
                 source={{ uri: item.image }}
                 className="h-full w-full"
                 resizeMode="cover"
+                style={{ opacity: isItemAvailable ? 1 : 0.42 }}
               />
             ) : null}
             <LinearGradient
@@ -531,17 +605,17 @@ function FoodCard({
               </Animated.View>
             </Pressable>
             {!isItemAvailable && (
-              <View className="absolute inset-x-0 bottom-0 bg-black/65 px-2 py-1.5">
-                <Text className="text-center text-[10px] font-black uppercase tracking-[1.5px] text-white">
+              <View
+                pointerEvents="none"
+                className="absolute inset-x-0 top-1/2 -mt-4 items-center bg-black/70 px-2 py-2"
+              >
+                <Text className="text-center text-[11px] font-black uppercase tracking-[2px] text-white">
                   Out of stock
                 </Text>
               </View>
             )}
             {offerTag && (
-              <TagTicker
-                label={offerTag}
-                bottom={isItemAvailable ? 12 : 32}
-              />
+              <TagTicker label={offerTag} bottom={12} />
             )}
           </View>
 
@@ -574,92 +648,100 @@ function FoodCard({
               </Text>
             </View>
 
-            {!isItemAvailable ? (
-              <View className="mt-4">
-                {renderPrice("text-lg font-black")}
+            <View className="mt-4 flex-row items-center">
+              {renderPrice("text-lg font-black", "mr-2 flex-1")}
+
+              {cartQuantity > 0 ? (
                 <View
-                  className="mt-3 h-10 w-full items-center justify-center rounded-xl border"
+                  className="h-10 w-[76px] shrink-0 flex-row items-center justify-between rounded-lg border"
                   style={{
-                    backgroundColor: theme.isDark
-                      ? "rgba(255,255,255,0.04)"
-                      : "rgba(0,0,0,0.04)",
-                    borderColor: theme.border,
+                    backgroundColor: isItemAvailable
+                      ? theme.primary
+                      : theme.isDark
+                        ? "rgba(255,255,255,0.05)"
+                        : "rgba(0,0,0,0.04)",
+                    borderColor: isItemAvailable ? theme.primary : theme.border,
                   }}
                 >
-                  <Text
-                    className="text-[11px] font-black uppercase tracking-wider"
-                    style={{ color: theme.muted }}
-                  >
-                    Out of stock
-                  </Text>
-                </View>
-              </View>
-            ) : (
-              <View className="mt-4 flex-row items-center">
-                {renderPrice("text-lg font-black", "mr-2 flex-1")}
-
-                {cartQuantity > 0 ? (
-                  <View
-                    className="h-10 w-[76px] shrink-0 flex-row items-center justify-between rounded-lg border"
-                    style={{
-                      backgroundColor: theme.primary,
-                      borderColor: theme.primary,
-                    }}
-                  >
-                    <Pressable
-                      onPress={(e) => {
-                        e.stopPropagation();
-                        onDecrement && onDecrement();
-                      }}
-                      className="h-full justify-center px-1.5"
-                    >
-                      <Minus size={16} color="#fff" strokeWidth={3} />
-                    </Pressable>
-                    <Text
-                      className="min-w-5 px-1 text-center font-black"
-                      style={{ color: "#fff" }}
-                    >
-                      {cartQuantity}
-                    </Text>
-                    <Pressable
-                      onPress={(e) => {
-                        e.stopPropagation();
-                        openCustomization();
-                      }}
-                      className="h-full justify-center px-1.5"
-                    >
-                      <Plus size={16} color="#fff" strokeWidth={3} />
-                    </Pressable>
-                  </View>
-                ) : (
                   <Pressable
                     onPress={(e) => {
                       e.stopPropagation();
-                      openCustomization();
+                      if (customizationOptions.length > 0) {
+                        setVariantSheetMode("remove");
+                        setShowCartVariants(true);
+                      } else {
+                        onDecrement?.(visibleCartItems[0]?.cartItemId);
+                      }
                     }}
-                    className="h-10 w-[76px] shrink-0 items-center justify-center rounded-xl border"
-                    style={{
-                      backgroundColor: theme.isDark
-                        ? "rgba(255,255,255,0.05)"
-                        : "rgba(0,0,0,0.03)",
-                      borderColor: theme.border,
-                    }}
+                    className="h-full justify-center px-1.5"
                   >
-                    <Text
-                      className="text-xs font-black uppercase"
-                      style={{ color: theme.primary }}
-                    >
-                      ADD
-                    </Text>
+                    <Minus
+                      size={16}
+                      color={isItemAvailable ? "#fff" : theme.muted}
+                      strokeWidth={3}
+                    />
                   </Pressable>
-                )}
-              </View>
-            )}
+                  <Text
+                    className="min-w-5 px-1 text-center font-black"
+                    style={{ color: isItemAvailable ? "#fff" : theme.muted }}
+                  >
+                    {cartQuantity}
+                  </Text>
+                  <Pressable
+                    onPress={(e) => {
+                      e.stopPropagation();
+                      handleQuickAdd();
+                    }}
+                    className="h-full justify-center px-1.5"
+                    disabled={!isItemAvailable || maxAddableQuantity <= 0}
+                  >
+                    <Plus
+                      size={16}
+                      color={
+                        isItemAvailable && maxAddableQuantity > 0
+                          ? "#fff"
+                          : theme.muted
+                      }
+                      strokeWidth={3}
+                    />
+                  </Pressable>
+                </View>
+              ) : (
+                <Pressable
+                  onPress={(e) => {
+                    e.stopPropagation();
+                    handleQuickAdd();
+                  }}
+                  className="h-10 w-10 shrink-0 items-center justify-center rounded-xl border"
+                  style={{
+                    backgroundColor:
+                      isItemAvailable && theme.isDark
+                        ? "rgba(255,255,255,0.05)"
+                        : isItemAvailable
+                          ? "rgba(0,0,0,0.03)"
+                          : theme.isDark
+                            ? "rgba(255,255,255,0.04)"
+                            : "rgba(0,0,0,0.04)",
+                    borderColor: theme.border,
+                  }}
+                  disabled={!isItemAvailable || maxAddableQuantity <= 0}
+                >
+                  <Plus
+                    size={20}
+                    color={
+                      isItemAvailable && maxAddableQuantity > 0
+                        ? theme.primary
+                        : theme.muted
+                    }
+                    strokeWidth={3}
+                  />
+                </Pressable>
+              )}
+            </View>
           </View>
-        </Animated.View>
+        </View>
       </Pressable>
 
-      {/* --- 1. ITEM DETAILS MODAL --- */}
       <Modal
         visible={showDetails}
         transparent
@@ -668,7 +750,7 @@ function FoodCard({
         navigationBarTranslucent
         onRequestClose={handleCloseDetails}
       >
-        <View className="flex-1">
+        <View className="flex-1 justify-end">
           <Pressable
             onPress={handleCloseDetails}
             style={{
@@ -677,20 +759,38 @@ function FoodCard({
               left: 0,
               right: 0,
               bottom: 0,
-              backgroundColor: "rgba(0, 0, 0, 0.6)",
+              backgroundColor: "rgba(0, 0, 0, 0.4)",
             }}
           />
           <View
-            style={{ flex: 1, backgroundColor: theme.bg }}
-            className="rounded-t-[32px] overflow-hidden"
+            className="relative w-full"
+            style={{ height: "82%" }}
           >
-            <ScrollView
-              showsVerticalScrollIndicator={false}
-              contentContainerStyle={{
-                paddingTop: insets.top,
-                paddingBottom: 100,
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Close item customization"
+              onPress={handleCloseDetails}
+              className="absolute z-10 h-11 w-11 items-center justify-center rounded-full"
+              style={{
+                top: -52,
+                left: "50%",
+                marginLeft: -22,
+                backgroundColor: "rgba(25, 25, 25, 0.95)",
+                elevation: 8,
               }}
             >
+              <X size={24} color="#fff" strokeWidth={2.5} />
+            </Pressable>
+            <View
+              style={{ flex: 1, backgroundColor: theme.bg }}
+              className="rounded-t-[32px] overflow-hidden"
+            >
+              <ScrollView
+                showsVerticalScrollIndicator={false}
+                contentContainerStyle={{
+                  paddingBottom: 160,
+                }}
+              >
               <View className="h-[280px] w-full relative">
                 <ScrollView
                   horizontal
@@ -728,12 +828,6 @@ function FoodCard({
                     />
                   ))}
                 </View>
-                <Pressable
-                  onPress={handleCloseDetails}
-                  className="absolute top-4 right-4 bg-black/50 p-2 rounded-full"
-                >
-                  <X size={24} color="#fff" />
-                </Pressable>
               </View>
               <View className="p-5">
                 <Text
@@ -749,262 +843,428 @@ function FoodCard({
                 >
                   {item.description}
                 </Text>
+
+                <View className="mt-6">
+                  <Text
+                    style={{ color: theme.text }}
+                    className="text-lg font-black mb-4"
+                  >
+                    Select Quantity
+                  </Text>
+                  <View className="flex-row items-center">
+                    <View
+                      style={{
+                        backgroundColor: theme.card,
+                        borderColor: theme.border,
+                      }}
+                      className="flex-row items-center rounded-xl border"
+                    >
+                      <Pressable
+                        onPress={() =>
+                          setCustomQty((quantity) => Math.max(1, quantity - 1))
+                        }
+                        className="p-3"
+                      >
+                        <Minus
+                          size={20}
+                          color={customQty > 1 ? theme.primary : theme.muted}
+                          strokeWidth={3}
+                        />
+                      </Pressable>
+                      <Text
+                        style={{ color: theme.text }}
+                        className="text-lg font-black px-4"
+                      >
+                        {customQty}
+                      </Text>
+                      <Pressable
+                        onPress={increaseCustomQty}
+                        className="p-3"
+                        disabled={customQty >= maxAddableQuantity}
+                      >
+                        <Plus
+                          size={20}
+                          color={
+                            customQty < maxAddableQuantity
+                              ? theme.primary
+                              : theme.muted
+                          }
+                          strokeWidth={3}
+                        />
+                      </Pressable>
+                    </View>
+                    {Number.isFinite(maxAddableQuantity) && (
+                      <Text
+                        className="ml-4 text-xs font-bold"
+                        style={{ color: theme.muted }}
+                      >
+                        {maxAddableQuantity} available
+                      </Text>
+                    )}
+                  </View>
+                </View>
+
+                {customizationOptions.length > 0 && (
+                  <View className="mt-6">
+                    <Text
+                      style={{ color: theme.text }}
+                      className="text-lg font-black mb-1"
+                    >
+                      Add-ons (Optional)
+                    </Text>
+                    <Text
+                      style={{ color: theme.muted }}
+                      className="text-[13px] font-semibold mb-4"
+                    >
+                      Select from the options below
+                    </Text>
+
+                    <View
+                      style={{
+                        backgroundColor: theme.card,
+                        borderColor: theme.border,
+                      }}
+                      className="rounded-[20px] border overflow-hidden"
+                    >
+                      {customizationGroups.map(
+                        (group: any, groupIndex: number) => {
+                          const options = customizationOptions.filter(
+                            (option: any) => option.group === group,
+                          );
+                          if (options.length === 0) return null;
+                          return (
+                            <View
+                              key={group._id || `${group.name}-${groupIndex}`}
+                            >
+                              <Text
+                                className="px-4 pt-3 pb-1 text-xs font-black uppercase"
+                                style={{ color: theme.muted }}
+                              >
+                                {group.name}
+                              </Text>
+                              <Text
+                                className="px-4 pb-1 text-xs font-semibold"
+                                style={{ color: theme.muted }}
+                              >
+                                {options.length > 1
+                                  ? "Select multiple options"
+                                  : "Select an option"}
+                              </Text>
+                              {options.map((addon: any, index: number) => {
+                                const isSelected = selectedAddons.includes(
+                                  addon.key,
+                                );
+                                return (
+                                  <Pressable
+                                    key={addon.key}
+                                    onPress={() => toggleAddon(addon)}
+                                    style={{
+                                      borderBottomWidth:
+                                        index === options.length - 1 ? 0 : 1,
+                                      borderBottomColor: theme.border,
+                                    }}
+                                    className="flex-row items-center p-4"
+                                  >
+                                    <View
+                                      style={{
+                                        borderColor: isSelected
+                                          ? theme.primary
+                                          : theme.muted,
+                                        backgroundColor: isSelected
+                                          ? theme.primary
+                                          : "transparent",
+                                      }}
+                                      className="w-5 h-5 rounded border-2 items-center justify-center mr-3"
+                                    >
+                                      {isSelected && (
+                                        <CheckCircle2
+                                          size={14}
+                                          color="#fff"
+                                        />
+                                      )}
+                                    </View>
+                                    <Text
+                                      style={{ color: theme.text }}
+                                      className="flex-1 text-[15px] font-bold"
+                                    >
+                                      {addon.name}
+                                    </Text>
+                                    <Text
+                                      style={{ color: theme.muted }}
+                                      className="text-sm font-semibold"
+                                    >
+                                      + ₹{addon.price}
+                                    </Text>
+                                  </Pressable>
+                                );
+                              })}
+                            </View>
+                          );
+                        },
+                      )}
+                    </View>
+                  </View>
+                )}
               </View>
-            </ScrollView>
-            <View
-              style={{
-                backgroundColor: theme.card,
-                borderTopColor: theme.border,
-                paddingBottom: Math.max(insets.bottom, 16),
-              }}
-              className="absolute bottom-0 inset-x-0 px-5 pt-4 border-t"
-            >
-              <Pressable
-                onPress={() => {
-                  handleCloseDetails();
-                  setTimeout(() => openCustomization(), 350);
+              </ScrollView>
+              <View
+                style={{
+                  backgroundColor: theme.card,
+                  borderTopColor: theme.border,
+                  paddingBottom: Math.max(insets.bottom, 16),
                 }}
-                style={{ backgroundColor: theme.primary }}
-                className="py-3.5 rounded-xl items-center"
+                className="absolute bottom-0 inset-x-0 px-5 pt-4 border-t"
               >
-                <Text className="text-white text-[15px] font-black tracking-wide">
-                  ADD CUSTOMISABLE
-                </Text>
-              </Pressable>
+                <Pressable
+                  onPress={handleAddCustomizedItem}
+                  disabled={maxAddableQuantity <= 0 || isSavingCustomization}
+                  style={{
+                    backgroundColor: theme.primary,
+                    opacity:
+                      maxAddableQuantity > 0 && !isSavingCustomization
+                        ? 1
+                        : 0.6,
+                  }}
+                  className="py-3.5 rounded-xl items-center flex-row justify-center"
+                >
+                  <Text className="text-white text-[15px] font-black tracking-wide">
+                    {isSavingCustomization
+                      ? "Saving..."
+                      : maxAddableQuantity > 0
+                        ? editingCartItem
+                          ? "Update Item"
+                          : "Add Item"
+                        : "No stock left"}
+                  </Text>
+                  {maxAddableQuantity > 0 && (
+                    <>
+                      <View className="w-[1px] h-3.5 bg-white/40 mx-3" />
+                      <Text className="text-white text-[15px] font-black">
+                        ₹{calculateTotal()}
+                      </Text>
+                    </>
+                  )}
+                </Pressable>
+              </View>
             </View>
           </View>
         </View>
       </Modal>
 
-      {/* --- 2. CUSTOMIZATION MODAL --- */}
       <Modal
-        visible={showCustomization}
+        visible={showCartVariants && variantCartItems.length > 0}
         transparent
         animationType="slide"
         statusBarTranslucent
         navigationBarTranslucent
-        onRequestClose={() => setShowCustomization(false)}
+        onRequestClose={() => setShowCartVariants(false)}
       >
-        <View className="flex-1">
+        <View className="flex-1 justify-end">
           <Pressable
-            onPress={() => setShowCustomization(false)}
+            onPress={() => setShowCartVariants(false)}
             style={{
               position: "absolute",
               top: 0,
               left: 0,
               right: 0,
               bottom: 0,
-              backgroundColor: "rgba(0, 0, 0, 0.6)",
+              backgroundColor: "rgba(0, 0, 0, 0.4)",
             }}
           />
-          <View
-            style={{ flex: 1, backgroundColor: theme.bg }}
-            className="rounded-t-[24px] overflow-hidden"
-          >
+          <View className="relative w-full">
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Close customizations"
+              onPress={() => setShowCartVariants(false)}
+              className="absolute z-10 h-11 w-11 items-center justify-center rounded-full"
+              style={{
+                top: -52,
+                left: "50%",
+                marginLeft: -22,
+                backgroundColor: "rgba(25, 25, 25, 0.95)",
+                elevation: 8,
+              }}
+            >
+              <X size={24} color="#fff" strokeWidth={2.5} />
+            </Pressable>
             <View
               style={{
                 backgroundColor: theme.card,
-                borderBottomColor: theme.border,
-                paddingTop: insets.top + 16,
+                paddingBottom: Math.max(insets.bottom, 16),
+                maxHeight: screenHeight * 0.82,
               }}
-              className="flex-row items-center p-4 border-b z-10"
+              className="rounded-t-[28px] overflow-hidden"
             >
-              {hasImageUri(item.image) ? (
-                <Image
-                  source={{ uri: item.image }}
-                  className="w-10 h-10 rounded-full mr-3"
-                />
-              ) : null}
-              <Text
-                style={{ color: theme.text }}
-                className="flex-1 text-base font-extrabold"
-                numberOfLines={1}
+              <View
+                style={{ borderBottomColor: theme.border }}
+                className="px-5 pt-5 pb-4 border-b"
               >
-                {item.name}
-              </Text>
-              <Pressable
-                onPress={() => setShowCustomization(false)}
-                style={{
-                  backgroundColor: theme.isDark
-                    ? "rgba(255,255,255,0.1)"
-                    : "rgba(0,0,0,0.05)",
-                }}
-                className="p-2 rounded-full"
-              >
-                <X size={20} color={theme.text} />
-              </Pressable>
-            </View>
-
-            <ScrollView
-              style={{ flex: 1 }}
-              showsVerticalScrollIndicator={false}
-              contentContainerStyle={{ paddingBottom: 140 }}
-            >
-              <View style={{ backgroundColor: theme.bg }} className="p-5">
-                <Text
-                  style={{ color: theme.text }}
-                  className="text-lg font-black mb-4"
-                >
-                  Select Quantity
-                </Text>
-                <View className="flex-row items-center">
-                  <View
-                    style={{
-                      backgroundColor: theme.card,
-                      borderColor: theme.border,
-                    }}
-                    className="flex-row items-center rounded-xl border"
-                  >
-                    <Pressable
-                      onPress={() => setCustomQty((q) => Math.max(1, q - 1))}
-                      className="p-3"
-                    >
-                      <Minus
-                        size={20}
-                        color={customQty > 1 ? theme.primary : theme.muted}
-                        strokeWidth={3}
-                      />
-                    </Pressable>
+                <View className="flex-row items-start">
+                  {hasImageUri(item.image) && (
+                    <Image
+                      source={{ uri: item.image }}
+                      accessibilityLabel={item.name}
+                      className="mr-3 h-14 w-14 rounded-xl"
+                      resizeMode="cover"
+                    />
+                  )}
+                  <View className="flex-1">
                     <Text
+                      className="text-lg font-black"
                       style={{ color: theme.text }}
-                      className="text-lg font-black px-4"
                     >
-                      {customQty}
+                      Customizations for {item.name}
                     </Text>
-                    <Pressable onPress={increaseCustomQty} className="p-3">
-                      <Plus
-                        size={20}
-                        color={
-                          customQty < maxAddableQuantity
-                            ? theme.primary
-                            : theme.muted
-                        }
-                        strokeWidth={3}
-                      />
-                    </Pressable>
-                  </View>
-                  {Number.isFinite(maxAddableQuantity) && (
                     <Text
-                      className="ml-4 text-xs font-bold"
+                      className="mt-1 text-xs font-semibold"
                       style={{ color: theme.muted }}
                     >
-                      {maxAddableQuantity} available
+                      {variantSheetMode === "add"
+                        ? "Add this item again or customize a new one."
+                        : "Choose the customization you want to remove."}
                     </Text>
-                  )}
+                  </View>
                 </View>
               </View>
 
-              <View style={{ backgroundColor: theme.bg }} className="px-5 pb-5">
-                <Text
-                  style={{ color: theme.text }}
-                  className="text-lg font-black mb-1"
-                >
-                  Add-ons (Optional)
-                </Text>
-                <Text
-                  style={{ color: theme.muted }}
-                  className="text-[13px] font-semibold mb-4"
-                >
-                  Select from the options below
-                </Text>
-
-                <View
-                  style={{
-                    backgroundColor: theme.card,
-                    borderColor: theme.border,
-                  }}
-                  className="rounded-[20px] border overflow-hidden"
-                >
-                  {customizationGroups.map((group: any, groupIndex: number) => {
-                    const options = customizationOptions.filter(
-                      (option: any) => option.group === group,
-                    );
-                    if (options.length === 0) return null;
-                    return (
-                      <View key={group._id || `${group.name}-${groupIndex}`}>
-                        <Text
-                          className="px-4 pt-3 pb-1 text-xs font-black uppercase"
-                          style={{ color: theme.muted }}
-                        >
-                          {group.name}
-                        </Text>
-                        <Text
-                          className="px-4 pb-1 text-xs font-semibold"
-                          style={{ color: theme.muted }}
-                        >
-                          {options.length > 1
-                            ? "Select multiple options"
-                            : "Select an option"}
-                        </Text>
-                        {options.map((addon: any, index: number) => {
-                          const isSelected = selectedAddons.includes(addon.key);
-                          return (
-                            <Pressable
-                              key={addon.key}
-                              onPress={() => toggleAddon(addon)}
-                              style={{
-                                borderBottomWidth:
-                                  index === options.length - 1 ? 0 : 1,
-                                borderBottomColor: theme.border,
-                              }}
-                              className="flex-row items-center p-4"
-                            >
-                              <View
-                                style={{
-                                  borderColor: isSelected
-                                    ? theme.primary
-                                    : theme.muted,
-                                  backgroundColor: isSelected
-                                    ? theme.primary
-                                    : "transparent",
-                                }}
-                                className="w-5 h-5 rounded border-2 items-center justify-center mr-3"
-                              >
-                                {isSelected && (
-                                  <CheckCircle2 size={14} color="#fff" />
-                                )}
-                              </View>
-                              <Text
-                                style={{ color: theme.text }}
-                                className="flex-1 text-[15px] font-bold"
-                              >
-                                {addon.name}
-                              </Text>
-                              <Text
-                                style={{ color: theme.muted }}
-                                className="text-sm font-semibold"
-                              >
-                                + ₹{addon.price}
-                              </Text>
-                            </Pressable>
-                          );
-                        })}
-                      </View>
-                    );
-                  })}
-                </View>
-              </View>
-            </ScrollView>
-
-            <View
-              style={{
-                backgroundColor: theme.card,
-                borderTopColor: theme.border,
-                paddingBottom: Math.max(insets.bottom, 16),
-              }}
-              className="absolute bottom-0 inset-x-0 px-5 pt-4 border-t"
-            >
-              <Pressable
-                onPress={handleAddCustomizedItem}
-                style={{ backgroundColor: theme.primary }}
-                className="py-3.5 rounded-xl items-center flex-row justify-center"
+              <ScrollView
+                style={{ flexShrink: 1 }}
+                showsVerticalScrollIndicator={false}
+                contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8 }}
               >
-                <Text className="text-white text-[15px] font-black tracking-wide">
-                  Add Item
-                </Text>
-                <View className="w-[1px] h-3.5 bg-white/40 mx-3" />
-                <Text className="text-white text-[15px] font-black">
-                  ₹{calculateTotal()}
+                {variantCartItems.map((cartItem, index) => {
+                  const total = Number(cartItem.total);
+                  const unitTotal =
+                    Number.isFinite(total) && cartItem.quantity > 0
+                      ? total / cartItem.quantity
+                      : getBasePrice();
+                  const cartItemId = String(cartItem.id || item.id);
+                  const isCurrentItem = cartItemId === String(item.id);
+                  const addableQuantity = getCartItemAddableQuantity(cartItem);
+                  return (
+                    <View
+                      key={
+                        cartItem.cartItemId ||
+                        `${cartItemId}-variant-${index}`
+                      }
+                      style={{ borderBottomColor: theme.border }}
+                      className="flex-row items-center py-4 border-b"
+                    >
+                      <View className="flex-1 pr-2">
+                        <Text
+                          className="text-sm font-bold"
+                          style={{ color: theme.text }}
+                          numberOfLines={2}
+                        >
+                          {cartItem.name || item.name}
+                        </Text>
+                        <Text
+                          className="mt-1 text-xs font-semibold"
+                          style={{ color: theme.muted }}
+                          numberOfLines={1}
+                        >
+                          {getCartItemLabel(cartItem)} · ₹{unitTotal} each
+                        </Text>
+                      </View>
+                      <View
+                        className="h-9 flex-row items-center rounded-lg border"
+                        style={{
+                          backgroundColor: theme.bg,
+                          borderColor: theme.border,
+                        }}
+                      >
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`Remove one ${cartItem.name || item.name}`}
+                          onPress={() => {
+                            const result = isCurrentItem
+                              ? onDecrement?.(cartItem.cartItemId)
+                              : onDecrementCartItem?.(
+                                  cartItemId,
+                                  cartItem.cartItemId,
+                                );
+                            if (cartItem.quantity === 1) {
+                              const remainingVariants =
+                                variantCartItems.filter(
+                                  (candidate, candidateIndex) => {
+                                    if (
+                                      cartItem.cartItemId &&
+                                      candidate.cartItemId
+                                    ) {
+                                      return (
+                                        candidate.cartItemId !==
+                                        cartItem.cartItemId
+                                      );
+                                    }
+                                    return candidateIndex !== index;
+                                  },
+                                );
+                              void Promise.resolve(result).then((removed) => {
+                                if (
+                                  removed !== false &&
+                                  remainingVariants.length === 0
+                                ) {
+                                  setShowCartVariants(false);
+                                }
+                              });
+                            }
+                          }}
+                          disabled={cartItem.pendingSync}
+                          className="h-full justify-center px-2"
+                        >
+                          <Minus
+                            size={15}
+                            color={
+                              cartItem.pendingSync ? theme.muted : theme.primary
+                            }
+                            strokeWidth={3}
+                          />
+                        </Pressable>
+                        <Text
+                          className="min-w-5 text-center text-xs font-black"
+                          style={{ color: theme.text }}
+                        >
+                          {cartItem.quantity}
+                        </Text>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`Add one ${cartItem.name || item.name}`}
+                          onPress={() => addCartVariant(cartItem)}
+                          disabled={
+                            cartItem.pendingSync || addableQuantity <= 0
+                          }
+                          className="h-full justify-center px-2"
+                        >
+                          <Plus
+                            size={15}
+                            color={
+                              !cartItem.pendingSync && addableQuantity > 0
+                                ? theme.primary
+                                : theme.muted
+                            }
+                            strokeWidth={3}
+                          />
+                        </Pressable>
+                      </View>
+                    </View>
+                  );
+                })}
+              </ScrollView>
+
+              <Pressable
+                onPress={() => openCustomization()}
+                disabled={maxAddableQuantity <= 0}
+                className="mx-5 mt-3 rounded-xl border py-3.5 items-center"
+                style={{
+                  borderColor: theme.primary,
+                  opacity: maxAddableQuantity > 0 ? 1 : 0.5,
+                }}
+              >
+                <Text
+                  className="text-sm font-black"
+                  style={{ color: theme.primary }}
+                >
+                  Add new customization
                 </Text>
               </Pressable>
             </View>

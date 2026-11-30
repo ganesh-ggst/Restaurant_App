@@ -16,6 +16,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { Card } from "../../../components/ui/Card";
+import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { useAppTheme } from "../../../hooks/useAppTheme";
 import {
   OperationsCategory,
@@ -116,6 +117,12 @@ export default function CategoriesScreen() {
     operationsCache.setCategories(data);
     setCategories(data);
   };
+
+  useAutoRefresh(
+    refreshCategories,
+    !isModalVisible && !saving && !refreshing,
+    10_000,
+  );
 
   const handleRefresh = async () => {
     setRefreshing(true);

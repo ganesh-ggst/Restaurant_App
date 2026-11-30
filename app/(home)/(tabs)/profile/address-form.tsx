@@ -29,8 +29,12 @@ import {
 import { MapUnavailableNotice } from "../../../../components/maps/MapUnavailableNotice";
 import { Button } from "../../../../components/ui/Button";
 import { useAppTheme } from "../../../../hooks/useAppTheme";
+import { useOrderMode } from "../../../../contexts/HomeContext";
 import { api } from "../../../../services/api";
-import type { AddressInput } from "../../../../services/api/profile";
+import type {
+  AddressInput,
+  CustomerAddress,
+} from "../../../../services/api/profile";
 import {
   isGoogleMapsApiKeyConfigured,
   isMapSelectionSupported,
@@ -95,6 +99,12 @@ export default function AddressFormScreen() {
   const router = useRouter();
   const theme = useAppTheme();
   const insets = useSafeAreaInsets();
+  const {
+    addresses,
+    setAddresses,
+    activeAddress,
+    setActiveAddress,
+  } = useOrderMode();
   const { id, source } = useLocalSearchParams<{
     id?: string;
     source?: "current" | "map";
@@ -112,12 +122,13 @@ export default function AddressFormScreen() {
   const [savedCoordinateAddressId, setSavedCoordinateAddressId] = useState<
     string | null
   >(null);
+  const [loadedAddress, setLoadedAddress] = useState<CustomerAddress | null>(
+    null,
+  );
   const [error, setError] = useState("");
   const mapInteractionStarted = useRef(false);
   const mapViewRef = useRef<MapView | null>(null);
   const line1ManuallyEdited = useRef(false);
-  const line2ManuallyEdited = useRef(false);
-  const landmarkManuallyEdited = useRef(false);
   const reverseGeocodeRequest = useRef(0);
   const mapRegion = useRef<Region>(DEFAULT_MAP_REGION);
   const [mapRegionState, setMapRegionState] = useState<Region>(
@@ -209,6 +220,7 @@ export default function AddressFormScreen() {
       .getAddress(id)
       .then((address) => {
         if (!isActive) return;
+        setLoadedAddress(address);
         setForm({
           label: address.label,
           line1: address.line1,
@@ -276,8 +288,6 @@ export default function AddressFormScreen() {
     value: AddressInput[K],
   ) => {
     if (key === "line1") line1ManuallyEdited.current = true;
-    if (key === "line2") line2ManuallyEdited.current = true;
-    if (key === "landmark") landmarkManuallyEdited.current = true;
     setForm((current) => ({ ...current, [key]: value }));
     setError("");
     setFieldErrors((current) => {
@@ -315,32 +325,85 @@ export default function AddressFormScreen() {
       const editableFields: Partial<AddressInput> = {
         label,
         line1,
-        ...(line2ManuallyEdited.current
-          ? { line2: form.line2?.trim() || "" }
-          : {}),
-        ...(landmarkManuallyEdited.current
-          ? { landmark: form.landmark?.trim() || "" }
-          : {}),
-        isDefault: form.isDefault,
+        line2: form.line2?.trim() || "",
+        city: form.city.trim(),
+        state: form.state.trim(),
+        pincode: form.pincode.trim(),
+        landmark: form.landmark?.trim() || "",
+        lat: coordinates.latitude,
+        lng: coordinates.longitude,
+        isDefault: id ? form.isDefault : true,
       };
       let savedAddressId = id || savedCoordinateAddressId || undefined;
+      let addressRecord =
+        loadedAddress ||
+        addresses.find((address: CustomerAddress) => address._id === id) ||
+        undefined;
 
-      if (locationSelected && (id || !savedCoordinateAddressId)) {
+      if (!id && locationSelected && !savedCoordinateAddressId) {
         const savedAddress = await api.saveAddressFromCoordinates({
           lat: String(coordinates.latitude),
           lng: String(coordinates.longitude),
           label,
           landmark: form.landmark?.trim() || "",
-          ...(id ? { addressId: id } : {}),
         });
-        savedAddressId = id || savedAddress._id;
-        if (!id) setSavedCoordinateAddressId(savedAddress._id);
+        savedAddressId = savedAddress._id;
+        addressRecord = savedAddress;
+        setSavedCoordinateAddressId(savedAddress._id);
       }
 
       if (!savedAddressId) {
         throw new Error("Choose a location before creating an address.");
       }
       await api.updateAddress(savedAddressId, editableFields);
+
+      if (!addressRecord?.userId) {
+        addressRecord = await api.getAddress(savedAddressId);
+      }
+      const savedAddress: CustomerAddress & {
+        id: string;
+        type: string;
+        address: string;
+      } = {
+        ...addressRecord,
+        _id: savedAddressId,
+        id: savedAddressId,
+        label,
+        type: label,
+        line1,
+        line2: form.line2?.trim() || "",
+        city: form.city,
+        state: form.state,
+        pincode: form.pincode,
+        landmark: form.landmark?.trim() || "",
+        lat: coordinates.latitude,
+        lng: coordinates.longitude,
+        isDefault: id ? form.isDefault : true,
+        address: [
+          line1,
+          form.line2?.trim(),
+          form.landmark?.trim(),
+          form.city,
+          form.state,
+          form.pincode,
+        ]
+          .filter(Boolean)
+          .join(", "),
+      };
+
+      setAddresses((previous: CustomerAddress[]) => {
+        const remaining = previous
+          .filter((address) => address._id !== savedAddressId)
+          .map((address) =>
+            !id && address.isDefault
+              ? { ...address, isDefault: false }
+              : address,
+          );
+        return [...remaining, savedAddress];
+      });
+      if (!id || activeAddress?.id === savedAddressId) {
+        setActiveAddress(savedAddress);
+      }
       router.back();
     } catch (saveError) {
       setError(

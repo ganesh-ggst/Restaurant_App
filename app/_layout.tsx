@@ -1,18 +1,30 @@
-import { Stack } from "expo-router";
+import { Stack, useRouter } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { useColorScheme } from "nativewind";
 import { useEffect, useState } from "react";
 import { Alert } from "react-native";
 import "../global.css";
+import { subscribeToInvalidAuthSession } from "../services/api/auth";
 import { useAppTheme } from "../hooks/useAppTheme";
+import { startRealtimeUpdates } from "../services/realtime";
 import { loadThemePreference } from "../services/theme-preference";
 
 SplashScreen.preventAutoHideAsync();
 
 export default function RootLayout() {
   const theme = useAppTheme();
+  const router = useRouter();
   const { setColorScheme } = useColorScheme();
   const [themeRestored, setThemeRestored] = useState(false);
+
+  useEffect(() => startRealtimeUpdates(), []);
+  useEffect(
+    () =>
+      subscribeToInvalidAuthSession(() => {
+        router.replace("/(auth)/login");
+      }),
+    [router],
+  );
 
   useEffect(() => {
     let isActive = true;

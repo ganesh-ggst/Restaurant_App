@@ -5,6 +5,7 @@ import { ActivityIndicator, Pressable, RefreshControl, ScrollView, Text, View } 
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { Card } from "../../../components/ui/Card";
+import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { useAppTheme } from "../../../hooks/useAppTheme";
 import {
   adminDashboardApi,
@@ -25,21 +26,31 @@ export default function MonthlySalesDetail() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
 
-  const load = useCallback(async (forceRefresh = false) => {
-    if (forceRefresh) setRefreshing(true);
-    else if (!data) setLoading(true);
-    setError("");
+  const load = useCallback(async (
+    forceRefresh = false,
+    silent = false,
+  ) => {
+    if (forceRefresh && !silent) setRefreshing(true);
+    else if (!data && !silent) setLoading(true);
+    if (!silent) setError("");
     try {
       setData(await adminDashboardApi.getMonthlySales(forceRefresh));
+      setError("");
     } catch (loadError) {
-      setError(
-        loadError instanceof Error
-          ? loadError.message
-          : "Unable to load monthly sales analytics.",
-      );
+      if (silent) {
+        console.error("Unable to auto-refresh monthly sales.", loadError);
+      } else {
+        setError(
+          loadError instanceof Error
+            ? loadError.message
+            : "Unable to load monthly sales analytics.",
+        );
+      }
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (!silent) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, [data]);
 
@@ -48,6 +59,8 @@ export default function MonthlySalesDetail() {
       if (!data) void load();
     }, [data, load]),
   );
+
+  useAutoRefresh(() => load(true, true), !loading && !refreshing, 15_000);
 
   return (
     <SafeAreaView className="flex-1" style={{ backgroundColor: theme.bg }}>

@@ -1,18 +1,20 @@
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Alert,
   BackHandler,
   Keyboard,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
+  ScrollView,
   Text,
   TextInput,
   View,
 } from "react-native";
 import Animated, { FadeIn, FadeOut, Layout } from "react-native-reanimated";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { KeyboardAwareScrollView } from "react-native-keyboard-aware-scroll-view";
 
 import { Button } from "../../components/ui/Button";
 import { useAppTheme } from "../../hooks/useAppTheme";
@@ -30,12 +32,12 @@ export default function VerifyOtpScreen() {
 
   const { phone, branchId, favoriteItemId, continueToCart, cartMode } =
     useLocalSearchParams<{
-    phone: string;
-    branchId?: string;
-    favoriteItemId?: string;
-    continueToCart?: string;
-    cartMode?: string;
-  }>();
+      phone: string;
+      branchId?: string;
+      favoriteItemId?: string;
+      continueToCart?: string;
+      cartMode?: string;
+    }>();
   const normalizedPhone = phone?.replace(/\s/g, "+") || "";
 
   const [code, setCode] = useState("");
@@ -46,6 +48,15 @@ export default function VerifyOtpScreen() {
 
   const inputRef = useRef<any>(null);
   const verificationInProgress = useRef(false);
+
+  useFocusEffect(
+    useCallback(() => {
+      const timer = setTimeout(() => {
+        inputRef.current?.focus();
+      }, 350);
+      return () => clearTimeout(timer);
+    }, []),
+  );
 
   const handleVerifyCode = useCallback(
     async (verificationCode: string) => {
@@ -197,135 +208,136 @@ export default function VerifyOtpScreen() {
   return (
     <SafeAreaView className="flex-1" style={{ backgroundColor: theme.bg }}>
       <StatusBar style={theme.isDark ? "light" : "dark"} />
-      <KeyboardAwareScrollView
+      <KeyboardAvoidingView
         className="flex-1"
-        contentContainerStyle={{ flexGrow: 1 }}
-        enableOnAndroid
-        extraScrollHeight={24}
-        keyboardShouldPersistTaps="handled"
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
-        <Animated.View
-          layout={Layout.springify()}
-          className="flex-1 px-6 pt-4 pb-6"
+        <ScrollView
+          contentContainerStyle={{ flexGrow: 1 }}
+          keyboardShouldPersistTaps="handled"
         >
-          <View className="flex-none">
-            <View className="flex-row items-center mb-8">
-              <Pressable
-                onPress={goBackSafe}
-                className="p-2 -ml-2"
-                hitSlop={20}
-              >
-                <Text className="text-2xl" style={{ color: theme.text }}>
-                  ←
-                </Text>
-              </Pressable>
-            </View>
-            <View className="mb-8">
-              <Text
-                className="text-2xl font-bold mb-2"
-                style={{ color: theme.text }}
-              >
-                Verify your number
-              </Text>
-              <Text className="text-sm" style={{ color: theme.muted }}>
-                Enter the 6-digit code we sent to{"\n"}
-                <Text className="font-bold" style={{ color: theme.text }}>
-                  {normalizedPhone}
-                </Text>
-              </Text>
-            </View>
-            <View className="min-h-[24px] mb-2 justify-center">
-              {error ? (
-                <Animated.View
-                  entering={FadeIn.duration(200)}
-                  exiting={FadeOut.duration(150)}
+          <Animated.View
+            layout={Layout.springify()}
+            className="flex-1 px-6 pt-4 pb-6"
+          >
+            <View className="flex-none">
+              <View className="flex-row items-center mb-8">
+                <Pressable
+                  onPress={goBackSafe}
+                  className="p-2 -ml-2"
+                  hitSlop={20}
                 >
-                  <Text
-                    className="text-sm font-medium"
-                    style={{ color: theme.danger }}
-                  >
-                    {error}
+                  <Text className="text-2xl" style={{ color: theme.text }}>
+                    ←
                   </Text>
-                </Animated.View>
-              ) : null}
-            </View>
-            <Pressable
-              onPress={() => inputRef.current?.focus()}
-              className="relative flex-row justify-between w-full mb-8"
-            >
-              {[0, 1, 2, 3, 4, 5].map((index) => {
-                const digit = code[index] || "";
-                const isActive = code.length === index;
-                return (
-                  <View
-                    key={index}
-                    className="w-12 h-14 rounded-xl items-center justify-center border-2"
-                    style={{
-                      backgroundColor: theme.card,
-                      borderColor: isActive ? theme.primary : theme.border,
-                    }}
+                </Pressable>
+              </View>
+              <View className="mb-8">
+                <Text
+                  className="text-2xl font-bold mb-2"
+                  style={{ color: theme.text }}
+                >
+                  Verify your number
+                </Text>
+                <Text className="text-sm" style={{ color: theme.muted }}>
+                  Enter the 6-digit code we sent to{"\n"}
+                  <Text className="font-bold" style={{ color: theme.text }}>
+                    {normalizedPhone}
+                  </Text>
+                </Text>
+              </View>
+              <View className="min-h-[24px] mb-2 justify-center">
+                {error ? (
+                  <Animated.View
+                    entering={FadeIn.duration(200)}
+                    exiting={FadeOut.duration(150)}
                   >
                     <Text
-                      className="text-2xl font-bold"
-                      style={{ color: theme.text }}
+                      className="text-sm font-medium"
+                      style={{ color: theme.danger }}
                     >
-                      {digit}
+                      {error}
                     </Text>
-                  </View>
-                );
-              })}
-              <TextInput
-                ref={inputRef}
-                value={code}
-                onChangeText={(text) => {
-                  const num = text.replace(/[^0-9]/g, "");
-                  setCode(num);
-                  setError("");
-                  if (num.length === 6) {
-                    handleVerifyCode(num);
-                  }
-                }}
-                keyboardType="number-pad"
-                maxLength={6}
-                autoFocus={true}
-                caretHidden={true}
-                className="absolute w-full h-full opacity-0"
-              />
-            </Pressable>
-            <Button
-              title="Verify & Continue"
-              onPress={() => handleVerifyCode(code)}
-              loading={loading}
-              disabled={code.length !== 6}
-              className="py-3.5"
-            />
-            <View className="items-center mt-6">
+                  </Animated.View>
+                ) : null}
+              </View>
               <Pressable
-                onPress={handleResendCode}
-                disabled={resending || loading || resendSeconds > 0}
-                className="px-4 py-2"
+                onPress={() => inputRef.current?.focus()}
+                className="relative flex-row justify-between w-full mb-8"
               >
-                <Text
-                  className="text-sm font-semibold"
-                  style={{
-                    color:
-                      resending || loading || resendSeconds > 0
-                        ? theme.muted
-                        : theme.primary,
+                {[0, 1, 2, 3, 4, 5].map((index) => {
+                  const digit = code[index] || "";
+                  const isActive = code.length === index;
+                  return (
+                    <View
+                      key={index}
+                      className="w-12 h-14 rounded-xl items-center justify-center border-2"
+                      style={{
+                        backgroundColor: theme.card,
+                        borderColor: isActive ? theme.primary : theme.border,
+                      }}
+                    >
+                      <Text
+                        className="text-2xl font-bold"
+                        style={{ color: theme.text }}
+                      >
+                        {digit}
+                      </Text>
+                    </View>
+                  );
+                })}
+                <TextInput
+                  ref={inputRef}
+                  value={code}
+                  onChangeText={(text) => {
+                    const num = text.replace(/[^0-9]/g, "");
+                    setCode(num);
+                    setError("");
+                    if (num.length === 6) {
+                      handleVerifyCode(num);
+                    }
                   }}
-                >
-                  {resending
-                    ? "Sending..."
-                    : resendSeconds > 0
-                      ? `Resend in ${resendSeconds}s`
-                      : "Didn't receive the code? Resend"}
-                </Text>
+                  keyboardType="number-pad"
+                  maxLength={6}
+                  caretHidden={true}
+                  className="absolute w-full h-full opacity-0"
+                />
               </Pressable>
+              <Button
+                title="Verify & Continue"
+                onPress={() => handleVerifyCode(code)}
+                loading={loading}
+                disabled={code.length !== 6}
+                className="py-3.5"
+              />
+              <View className="items-center mt-6">
+                <Pressable
+                  onPress={handleResendCode}
+                  disabled={resending || loading || resendSeconds > 0}
+                  className="px-4 py-2"
+                >
+                  <Text
+                    className="text-sm font-semibold"
+                    style={{
+                      color:
+                        resending || loading || resendSeconds > 0
+                          ? theme.muted
+                          : theme.primary,
+                    }}
+                  >
+                    {resending
+                      ? "Sending..."
+                      : resendSeconds > 0
+                        ? `Resend in ${resendSeconds}s`
+                        : "Didn't receive the code? Resend"}
+                  </Text>
+                </Pressable>
+              </View>
             </View>
-          </View>
-          <View className="flex-1" />
-        </Animated.View>
-      </KeyboardAwareScrollView>
+            <View className="flex-1" />
+          </Animated.View>
+        </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
