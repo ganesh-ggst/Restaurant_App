@@ -8,6 +8,7 @@ import {
   getPersistentCache,
   invalidatePersistentCache,
 } from "./persistent-cache";
+import { runApiRequest } from "./request-dedupe";
 
 interface ApiEnvelope<T> {
   success: boolean;
@@ -488,9 +489,10 @@ async function request<T>(
   }
 
   try {
-    const response = await axios.request<ApiEnvelope<T>>({
+    const url = `${API_BASE_URL}/api${path}`;
+    const sendRequest = () => axios.request<ApiEnvelope<T>>({
       method,
-      url: `${API_BASE_URL}/api${path}`,
+      url,
       data: body,
       timeout: REQUEST_TIMEOUT_MS,
       headers: {
@@ -498,6 +500,12 @@ async function request<T>(
         ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
       },
     });
+    const response = await runApiRequest(
+      method,
+      url,
+      accessToken,
+      sendRequest,
+    );
 
     if (!response.data?.success) {
       if (
@@ -641,31 +649,57 @@ async function invalidateAccountCache(resource: string): Promise<void> {
   }
 }
 
+export async function invalidateNearbyBranchCache(
+  addressId: string,
+): Promise<void> {
+  try {
+    await invalidatePersistentCache(
+      `customer:nearby-branches:${encode(addressId)}`,
+    );
+  } catch (error) {
+    console.warn("Unable to invalidate nearby branch distances.", error);
+  }
+}
+
 export const customerApi = {
   async getAvailableDineInTables(
     branchId: string,
+    forceRefresh = false,
+    onUpdate?: (tables: CustomerDineInTable[]) => void,
   ): Promise<CustomerDineInTable[]> {
-    const result = requireData(
-      await request<{
-        branchId: string;
-        total: number;
-        tables: CustomerDineInTable[];
-      }>(
-        "GET",
-        `/dine-in/available-tables?branchId=${encode(branchId)}`,
-        undefined,
-        true,
-      ),
-      "The server did not return available dine-in tables.",
+    const cacheKey = await getAccountCacheKey(
+      `dine-in:available-tables:${encode(branchId)}`,
     );
-    if (!Array.isArray(result.tables)) {
-      throw new Error(
-        getFriendlyErrorMessage(
-          "The server returned an invalid available-tables response.",
-        ),
-      );
-    }
-    return result.tables;
+    return getPersistentCache(
+      cacheKey,
+      10 * 1000,
+      forceRefresh,
+      async () => {
+        const result = requireData(
+          await request<{
+            branchId: string;
+            total: number;
+            tables: CustomerDineInTable[];
+          }>(
+            "GET",
+            `/dine-in/available-tables?branchId=${encode(branchId)}`,
+            undefined,
+            true,
+          ),
+          "The server did not return available dine-in tables.",
+        );
+        if (!Array.isArray(result.tables)) {
+          throw new Error(
+            getFriendlyErrorMessage(
+              "The server returned an invalid available-tables response.",
+            ),
+          );
+        }
+        return result.tables;
+      },
+      onUpdate,
+      true,
+    );
   },
 
   async takeDineInTable(
@@ -687,6 +721,11 @@ export const customerApi = {
         getFriendlyErrorMessage("The server returned an invalid dine-in session."),
       );
     }
+    await invalidateAccountCache("dine-in:session");
+    await invalidateAccountCache("dine-in:bill");
+    await invalidateAccountCache(
+      `dine-in:available-tables:${encode(branchId)}`,
+    );
     return session;
   },
 
@@ -706,24 +745,44 @@ export const customerApi = {
         getFriendlyErrorMessage("The server returned an invalid dine-in session."),
       );
     }
+    await invalidateAccountCache("dine-in:session");
+    await invalidateAccountCache("dine-in:bill");
+    await invalidateAccountCache(
+      `dine-in:available-tables:${encode(branchId)}`,
+    );
     return session;
   },
 
-  async getDineInSession(): Promise<CustomerDineInSession | null> {
-    const result = await request<CustomerDineInSession | null>(
-      "GET",
-      "/dine-in/session",
-      undefined,
-      true,
+  async getDineInSession(
+    forceRefresh = false,
+    onUpdate?: (session: CustomerDineInSession | null) => void,
+  ): Promise<CustomerDineInSession | null> {
+    const cacheKey = await getAccountCacheKey("dine-in:session");
+    return getPersistentCache(
+      cacheKey,
+      5 * 1000,
+      forceRefresh,
+      async () => {
+        const result = await request<CustomerDineInSession | null>(
+          "GET",
+          "/dine-in/session",
+          undefined,
+          true,
+          true,
+        );
+        if (result == null) return null;
+        if (!result._id || typeof result.tableNumber !== "number") {
+          throw new Error(
+            getFriendlyErrorMessage(
+              "The server returned an invalid dine-in session.",
+            ),
+          );
+        }
+        return result;
+      },
+      onUpdate,
       true,
     );
-    if (result == null) return null;
-    if (!result._id || typeof result.tableNumber !== "number") {
-      throw new Error(
-        getFriendlyErrorMessage("The server returned an invalid dine-in session."),
-      );
-    }
-    return result;
   },
 
   async closeDineInSession(sessionId: string): Promise<void> {
@@ -734,29 +793,55 @@ export const customerApi = {
       true,
       true,
     );
+    await invalidateAccountCache("dine-in:session");
+    await invalidateAccountCache("dine-in:bill");
   },
 
-  async getDineInWaiter(): Promise<CustomerDineInWaiter> {
-    return requireData(
-      await request<CustomerDineInWaiter>(
-        "GET",
-        "/dine-in/waiter",
-        undefined,
-        true,
-      ),
-      "The server did not return waiter details.",
+  async getDineInWaiter(
+    forceRefresh = false,
+    onUpdate?: (waiter: CustomerDineInWaiter) => void,
+  ): Promise<CustomerDineInWaiter> {
+    const cacheKey = await getAccountCacheKey("dine-in:waiter");
+    return getPersistentCache(
+      cacheKey,
+      10 * 60 * 1000,
+      forceRefresh,
+      async () =>
+        requireData(
+          await request<CustomerDineInWaiter>(
+            "GET",
+            "/dine-in/waiter",
+            undefined,
+            true,
+          ),
+          "The server did not return waiter details.",
+        ),
+      onUpdate,
+      true,
     );
   },
 
-  async getDineInServiceRequests(): Promise<unknown[]> {
-    return requireArray(
-      await request<unknown[]>(
-        "GET",
-        "/dine-in/service-requests",
-        undefined,
-        true,
-      ),
-      "The server did not return service requests.",
+  async getDineInServiceRequests(
+    forceRefresh = false,
+    onUpdate?: (requests: unknown[]) => void,
+  ): Promise<unknown[]> {
+    const cacheKey = await getAccountCacheKey("dine-in:service-requests");
+    return getPersistentCache(
+      cacheKey,
+      10 * 1000,
+      forceRefresh,
+      async () =>
+        requireArray(
+          await request<unknown[]>(
+            "GET",
+            "/dine-in/service-requests",
+            undefined,
+            true,
+          ),
+          "The server did not return service requests.",
+        ),
+      onUpdate,
+      true,
     );
   },
 
@@ -770,33 +855,59 @@ export const customerApi = {
       { sessionId, type },
       true,
     );
+    await invalidateAccountCache("dine-in:service-requests");
   },
 
-  async getDineInWifi(): Promise<CustomerDineInWifiConnection[]> {
-    const result = requireData(
-      await request<{ wifiConnections: CustomerDineInWifiConnection[] }>(
-        "GET",
-        "/dine-in/wifi",
-        undefined,
-        true,
-      ),
-      "The server did not return Wi-Fi details.",
-    );
-    return requireArray(
-      result.wifiConnections,
-      "The server did not return Wi-Fi details.",
+  async getDineInWifi(
+    forceRefresh = false,
+    onUpdate?: (connections: CustomerDineInWifiConnection[]) => void,
+  ): Promise<CustomerDineInWifiConnection[]> {
+    const cacheKey = await getAccountCacheKey("dine-in:wifi");
+    return getPersistentCache(
+      cacheKey,
+      60 * 60 * 1000,
+      forceRefresh,
+      async () => {
+        const result = requireData(
+          await request<{ wifiConnections: CustomerDineInWifiConnection[] }>(
+            "GET",
+            "/dine-in/wifi",
+            undefined,
+            true,
+          ),
+          "The server did not return Wi-Fi details.",
+        );
+        return requireArray(
+          result.wifiConnections,
+          "The server did not return Wi-Fi details.",
+        );
+      },
+      onUpdate,
+      true,
     );
   },
 
-  async getDineInBill(): Promise<CustomerDineInBill> {
-    return requireData(
-      await request<CustomerDineInBill>(
-        "GET",
-        "/dine-in/session/bill",
-        undefined,
-        true,
-      ),
-      "The server did not return the dine-in bill.",
+  async getDineInBill(
+    forceRefresh = false,
+    onUpdate?: (bill: CustomerDineInBill) => void,
+  ): Promise<CustomerDineInBill> {
+    const cacheKey = await getAccountCacheKey("dine-in:bill");
+    return getPersistentCache(
+      cacheKey,
+      5 * 1000,
+      forceRefresh,
+      async () =>
+        requireData(
+          await request<CustomerDineInBill>(
+            "GET",
+            "/dine-in/session/bill",
+            undefined,
+            true,
+          ),
+          "The server did not return the dine-in bill.",
+        ),
+      onUpdate,
+      true,
     );
   },
 
@@ -843,7 +954,7 @@ export const customerApi = {
   async voiceSearch(
     query: string,
     branchId: string,
-    address: string,
+    address: string | undefined,
     fulfillmentType: "delivery" | "takeaway" | "dine-in",
   ): Promise<CustomerMenuItem[]> {
     const result = requireData(
@@ -854,7 +965,12 @@ export const customerApi = {
       }>(
         "POST",
         "/menu-items/voice-search",
-        { query, branchId, address, fulfillmentType },
+        {
+          query,
+          branchId,
+          ...(address ? { address } : {}),
+          fulfillmentType,
+        },
       ),
       "The server did not return voice-search results.",
     );
@@ -906,13 +1022,25 @@ export const customerApi = {
     );
   },
 
-  async getCategoryCrossSells(id: string): Promise<CustomerCrossSell[]> {
-    return requireArray(
-      await request<CustomerCrossSell[]>(
-        "GET",
-        `/categories/${encode(id)}/cross-sells`,
-      ),
-      "The server did not return cross-sell items for this category.",
+  async getCategoryCrossSells(
+    id: string,
+    forceRefresh = false,
+    onUpdate?: (items: CustomerCrossSell[]) => void,
+  ): Promise<CustomerCrossSell[]> {
+    return getPersistentCache(
+      `customer:category-cross-sells:${encode(id)}`,
+      60 * 60 * 1000,
+      forceRefresh,
+      async () =>
+        requireArray(
+          await request<CustomerCrossSell[]>(
+            "GET",
+            `/categories/${encode(id)}/cross-sells`,
+          ),
+          "The server did not return cross-sell items for this category.",
+        ),
+      onUpdate,
+      true,
     );
   },
 
@@ -974,10 +1102,22 @@ export const customerApi = {
     );
   },
 
-  async getOffer(id: string): Promise<CustomerOffer> {
-    return requireData(
-      await request<CustomerOffer>("GET", `/offers/${encode(id)}`),
-      "The server did not return this offer.",
+  async getOffer(
+    id: string,
+    forceRefresh = false,
+    onUpdate?: (offer: CustomerOffer) => void,
+  ): Promise<CustomerOffer> {
+    return getPersistentCache(
+      `customer:offer:${encode(id)}`,
+      15 * 60 * 1000,
+      forceRefresh,
+      async () =>
+        requireData(
+          await request<CustomerOffer>("GET", `/offers/${encode(id)}`),
+          "The server did not return this offer.",
+        ),
+      onUpdate,
+      true,
     );
   },
 
@@ -1212,22 +1352,48 @@ export const customerApi = {
     );
   },
 
-  async getOrder(id: string): Promise<CustomerOrder> {
-    return requireData(
-      await request<CustomerOrder>(
-        "GET",
-        `/orders/${encode(id)}`,
-        undefined,
-        true,
-      ),
-      "The server did not return this order.",
+  async getOrder(
+    id: string,
+    forceRefresh = false,
+    onUpdate?: (order: CustomerOrder) => void,
+  ): Promise<CustomerOrder> {
+    const cacheKey = await getAccountCacheKey(`order:${encode(id)}`);
+    return getPersistentCache(
+      cacheKey,
+      30 * 1000,
+      forceRefresh,
+      async () =>
+        requireData(
+          await request<CustomerOrder>(
+            "GET",
+            `/orders/${encode(id)}`,
+            undefined,
+            true,
+          ),
+          "The server did not return this order.",
+        ),
+      onUpdate,
+      true,
     );
   },
 
-  async getOrderTracking(id: string): Promise<unknown> {
-    return requireData(
-      await request("GET", `/orders/${encode(id)}/tracking`, undefined, true),
-      "The server did not return order tracking details.",
+  async getOrderTracking(
+    id: string,
+    forceRefresh = false,
+    onUpdate?: (tracking: unknown) => void,
+  ): Promise<unknown> {
+    const cacheKey = await getAccountCacheKey(`order-tracking:${encode(id)}`);
+    return getPersistentCache(
+      cacheKey,
+      10 * 1000,
+      forceRefresh,
+      async () =>
+        requireData(
+          await request("GET", `/orders/${encode(id)}/tracking`, undefined, true),
+          "The server did not return order tracking details.",
+        ),
+      onUpdate,
+      true,
     );
   },
 

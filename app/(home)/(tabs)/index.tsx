@@ -18,7 +18,6 @@ import {
   X,
 } from "lucide-react-native";
 import {
-  startTransition,
   useCallback,
   useEffect,
   useMemo,
@@ -63,7 +62,6 @@ import {
 import {
   getBranchDistanceKm,
   getDeliveryBranchDistanceKm,
-  isDeliveryBranchEligible,
   getDeliveryBranchUnavailableReason,
   MAX_DELIVERY_DISTANCE_KM,
 } from "../../../utils/delivery-branch";
@@ -125,36 +123,17 @@ type BranchWithDistance = {
   distance: number | null;
 };
 type HomeFeedRow =
-  | { type: "section"; key: string; title: string }
   | { type: "items"; key: string; items: MenuCardItem[] }
   | { type: "loading"; key: string };
 
 function buildHomeFeedRows(items: MenuCardItem[]): HomeFeedRow[] {
-  const availableItems: MenuCardItem[] = [];
-  const outOfStockItems: MenuCardItem[] = [];
-  for (const item of items) {
-    (isMenuItemInStock(item) ? availableItems : outOfStockItems).push(item);
-  }
-
   const rows: HomeFeedRow[] = [];
-  const addItemRows = (menuItems: MenuCardItem[], prefix: string) => {
-    for (let index = 0; index < menuItems.length; index += 2) {
-      rows.push({
-        type: "items",
-        key: `${prefix}-${Math.floor(index / 2)}`,
-        items: menuItems.slice(index, index + 2),
-      });
-    }
-  };
-
-  addItemRows(availableItems, "available");
-  if (outOfStockItems.length > 0) {
+  for (let index = 0; index < items.length; index += 2) {
     rows.push({
-      type: "section",
-      key: "out-of-stock-heading",
-      title: "Out of stock",
+      type: "items",
+      key: `menu-${Math.floor(index / 2)}`,
+      items: items.slice(index, index + 2),
     });
-    addItemRows(outOfStockItems, "out-of-stock");
   }
   return rows;
 }
@@ -264,6 +243,7 @@ export default function HomeScreen() {
     setActiveBranchForDineInSession,
     handleAddToCart,
     handleDecrementCartItem,
+    handleReplaceCartItemCustomization,
     activeTable,
     setActiveTable,
     dineInSession,
@@ -286,12 +266,18 @@ export default function HomeScreen() {
     }
     return quantities;
   }, [activeCart]);
+  const cartItemsByMenuItemId = useMemo(() => {
+    const items = new Map<string, any[]>();
+    for (const cartItem of activeCart) {
+      const itemId = String(cartItem.id);
+      items.set(itemId, [...(items.get(itemId) || []), cartItem]);
+    }
+    return items;
+  }, [activeCart]);
 
   const [isVegOnly, setIsVegOnly] = useState(false);
   const handleVegFilterChange = useCallback(
-    (value: boolean) => {
-      startTransition(() => setIsVegOnly(value));
-    },
+    (value: boolean) => setIsVegOnly(value),
     [setIsVegOnly],
   );
   const [searchQuery, setSearchQuery] = useState("");
@@ -515,52 +501,54 @@ export default function HomeScreen() {
     setPendingOrderSnapshot,
   ]);
 
-  useEffect(() => {
-    const sessionId = dineInSession?._id;
-    if (orderMode !== "Dine-in" || !sessionId) return;
+  useFocusEffect(
+    useCallback(() => {
+      const sessionId = dineInSession?._id;
+      if (orderMode !== "Dine-in" || !sessionId) return undefined;
 
-    let isCurrent = true;
-    let requestInProgress = false;
+      let isCurrent = true;
+      let requestInProgress = false;
 
-    const checkSession = async () => {
-      if (requestInProgress) return;
-      requestInProgress = true;
-      try {
-        const session = await api.getDineInSession();
-        if (!isCurrent) return;
+      const checkSession = async () => {
+        if (requestInProgress) return;
+        requestInProgress = true;
+        try {
+          const session = await api.getDineInSession();
+          if (!isCurrent) return;
 
-        sessionCheckErrorShown.current = false;
-        if (
-          !session ||
-          session._id !== sessionId ||
-          isDineInSessionClosed(session.status)
-        ) {
-          finishDineInSession();
+          sessionCheckErrorShown.current = false;
+          if (
+            !session ||
+            session._id !== sessionId ||
+            isDineInSessionClosed(session.status)
+          ) {
+            finishDineInSession();
+          }
+        } catch (error) {
+          if (!isCurrent || sessionCheckErrorShown.current) return;
+          sessionCheckErrorShown.current = true;
+          console.warn("Unable to check the dine-in session.", error);
+        } finally {
+          requestInProgress = false;
         }
-      } catch (error) {
-        if (!isCurrent || sessionCheckErrorShown.current) return;
-        sessionCheckErrorShown.current = true;
-        console.warn("Unable to check the dine-in session.", error);
-      } finally {
-        requestInProgress = false;
-      }
-    };
+      };
 
-    void checkSession();
-    const interval = setInterval(() => void checkSession(), 10_000);
-    const appStateSubscription = AppState.addEventListener(
-      "change",
-      (state) => {
-        if (state === "active") void checkSession();
-      },
-    );
+      void checkSession();
+      const interval = setInterval(() => void checkSession(), 10_000);
+      const appStateSubscription = AppState.addEventListener(
+        "change",
+        (state) => {
+          if (state === "active") void checkSession();
+        },
+      );
 
-    return () => {
-      isCurrent = false;
-      clearInterval(interval);
-      appStateSubscription.remove();
-    };
-  }, [dineInSession?._id, finishDineInSession, orderMode]);
+      return () => {
+        isCurrent = false;
+        clearInterval(interval);
+        appStateSubscription.remove();
+      };
+    }, [dineInSession?._id, finishDineInSession, orderMode]),
+  );
 
   const restaurantName =
     activeBranch?.restaurantNames?.find(
@@ -1087,13 +1075,11 @@ export default function HomeScreen() {
 
     const branchId = activeBranch?.id;
     const address = activeAddress?.id;
-    if (!branchId || !address) {
+    if (!branchId) {
       setIsListening(false);
       Alert.alert(
         "Voice Search Unavailable",
-        !branchId
-          ? "Select a branch before searching by voice."
-          : "Select a saved address before searching by voice.",
+        "Select a branch before searching by voice.",
       );
       return;
     }
@@ -1255,8 +1241,8 @@ export default function HomeScreen() {
   const hasTextSearch = Boolean(searchQuery.trim());
 
   const branchMenuItems = useMemo(() => {
-    const branchItems = selectedBranchId
-      ? menuItems.filter((item: CustomerMenuItem) => {
+    const branchItems: MenuCardItem[] = selectedBranchId
+      ? menuItems.filter((item: MenuCardItem) => {
           const itemBranchIds = item.branchIds || [];
           return itemBranchIds.length > 0
             ? itemBranchIds.includes(selectedBranchId)
@@ -1264,11 +1250,18 @@ export default function HomeScreen() {
         })
       : menuItems;
 
-    return [...branchItems].sort(
-      (first: CustomerMenuItem, second: CustomerMenuItem) =>
-        Number(first.isAvailable !== true) -
-        Number(second.isAvailable !== true),
-    );
+    const itemsByCategory = new Map<string, MenuCardItem[]>();
+    for (const item of branchItems) {
+      const category = item.category.trim() || "uncategorized";
+      const categoryItems = itemsByCategory.get(category) || [];
+      categoryItems.push(item);
+      itemsByCategory.set(category, categoryItems);
+    }
+
+    return [...itemsByCategory.values()].flatMap((categoryItems) => [
+      ...categoryItems.filter(isMenuItemInStock),
+      ...categoryItems.filter((item) => !isMenuItemInStock(item)),
+    ]);
   }, [menuItems, selectedBranchId]);
 
   const searchWordsByMenuItemId = useMemo(
@@ -1593,33 +1586,20 @@ export default function HomeScreen() {
         return renderHomeFeedSkeleton();
       }
 
-      if (row.type === "section") {
-        return (
-          <View className="px-4 pt-2 pb-4">
-            <Text className="text-xl font-black" style={{ color: theme.text }}>
-              {row.title}
-            </Text>
-            <Text
-              className="mt-1 text-sm font-semibold"
-              style={{ color: theme.muted }}
-            >
-              These items are currently unavailable
-            </Text>
-          </View>
-        );
-      }
-
       return (
         <View className="flex-row justify-between px-4 mb-4">
           {row.items.map((menuItem) => (
             <View key={menuItem.id} style={{ width: "48%" }}>
               <MenuListItem
                 item={menuItem}
+                cartItems={cartItemsByMenuItemId.get(String(menuItem.id)) || []}
+                allCartItems={activeCart}
                 cartQuantity={
                   cartQuantityByMenuItemId.get(String(menuItem.id)) || 0
                 }
                 onAddToCart={handleAddToCart}
                 onDecrement={handleDecrementCartItem}
+                onReplaceCartItem={handleReplaceCartItemCustomization}
               />
             </View>
           ))}
@@ -1628,16 +1608,17 @@ export default function HomeScreen() {
     },
     [
       cartQuantityByMenuItemId,
+      cartItemsByMenuItemId,
+      activeCart,
       handleAddToCart,
       handleDecrementCartItem,
+      handleReplaceCartItemCustomization,
       renderHomeFeedSkeleton,
-      theme.muted,
-      theme.text,
     ],
   );
   const homeFeedKeyExtractor = useCallback((row: HomeFeedRow) => row.key, []);
   const homeFeedContentContainerStyle = useMemo(
-    () => ({ paddingBottom: activeCart.length > 0 ? 180 : 120 }),
+    () => ({ paddingBottom: activeCart.length > 0 ? 240 : 120 }),
     [activeCart.length],
   );
   const homeRefreshControl = useMemo(
@@ -1697,7 +1678,7 @@ export default function HomeScreen() {
       : isGuest
         ? true
         : isDeliveryBranch
-          ? isDeliveryBranchEligible(item, activeAddress)
+          ? item.isActive && item.isOnline !== false
           : nearbyBranchUnavailableReason === null;
     const isActive = isDeliveryAddress
       ? activeAddress?.id === item.id
@@ -1748,6 +1729,14 @@ export default function HomeScreen() {
               }}
             >
               {isBranchOnline(item) ? "ONLINE" : "OFFLINE"}
+            </Text>
+          ) : isDeliveryBranch &&
+            deliveryBranchUnavailableReason === "outside-delivery-area" ? (
+            <Text
+              className="mt-1 text-xs font-bold"
+              style={{ color: theme.danger }}
+            >
+              OUTSIDE {MAX_DELIVERY_DISTANCE_KM} KM DELIVERY AREA
             </Text>
           ) : !isBranchSelectable ? (
             <Text

@@ -239,7 +239,10 @@ export default function FloorDashboard() {
       }
 
       let isFocused = true;
+      let refreshInFlight = false;
       const refresh = async () => {
+        if (refreshInFlight) return;
+        refreshInFlight = true;
         try {
           const data = await fetchFloorData();
           if (isFocused) applyFloorData(data);
@@ -263,6 +266,8 @@ export default function FloorDashboard() {
             );
             setIsLoading(false);
           }
+        } finally {
+          refreshInFlight = false;
         }
       };
 
@@ -271,7 +276,7 @@ export default function FloorDashboard() {
       const interval = setInterval(() => {
         void refresh();
         void refreshNotificationStatus();
-      }, 30_000);
+      }, 10_000);
       return () => {
         isFocused = false;
         clearInterval(interval);

@@ -26,6 +26,11 @@ export function getFriendlyErrorMessage(
     return "Your sign-in has expired. Please sign in again to continue.";
   }
   if (
+    /cart item\b.*\bnot found\b|\bno cart item\b.*\bfound\b/i.test(message)
+  ) {
+    return "Your cart has changed. Refresh your cart and try again.";
+  }
+  if (
     /request failed with status code 5\d{2}|http(?: error)?\s*5\d{2}|bad gateway|service unavailable|gateway timeout/i.test(
       message,
     )

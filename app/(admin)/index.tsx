@@ -18,6 +18,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 import { Card } from "../../components/ui/Card";
 import { useAppTheme } from "../../hooks/useAppTheme";
+import { useAutoRefresh } from "../../hooks/useAutoRefresh";
 import { useCurrentManager } from "../../hooks/useCurrentManager";
 import {
   adminDashboardApi,
@@ -210,6 +211,16 @@ export default function AdminDashboard() {
     setDashboardLoading(false);
     setRefreshing(false);
   };
+
+  useAutoRefresh(
+    () => {
+      if (dashboardLoaded.current && !branchUpdating) {
+        return reloadDashboard();
+      }
+    },
+    isAdmin && !authLoading && Boolean(currentManager) && !branchUpdating,
+    15_000,
+  );
 
   const handleToggleBranchLive = (newValue: boolean) => {
     const branchId = dashboard?.branch.id;

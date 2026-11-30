@@ -25,6 +25,7 @@ export default function FavoritesScreen() {
     activeBranch,
     handleAddToCart,
     handleDecrementCartItem,
+    handleReplaceCartItemCustomization,
   } = useOrderMode();
   const activeCart = useMemo(
     () => carts[orderMode] || [],
@@ -66,18 +67,36 @@ export default function FavoritesScreen() {
     }
     return quantities;
   }, [activeCart]);
+  const cartItemsByMenuItemId = useMemo(() => {
+    const items = new Map<string, any[]>();
+    for (const cartItem of activeCart) {
+      const itemId = String(cartItem.id);
+      items.set(itemId, [...(items.get(itemId) || []), cartItem]);
+    }
+    return items;
+  }, [activeCart]);
   const renderFavoriteItem = useCallback(
     ({ item }: { item: MenuCardItem }) => (
       <View style={{ width: "48%" }} className="mb-4">
         <MenuListItem
           item={item}
+          cartItems={cartItemsByMenuItemId.get(item.id) || []}
+          allCartItems={activeCart}
           cartQuantity={cartQuantityByMenuItemId.get(item.id) || 0}
           onAddToCart={handleAddToCart}
           onDecrement={handleDecrementCartItem}
+          onReplaceCartItem={handleReplaceCartItemCustomization}
         />
       </View>
     ),
-    [cartQuantityByMenuItemId, handleAddToCart, handleDecrementCartItem],
+    [
+      activeCart,
+      cartItemsByMenuItemId,
+      cartQuantityByMenuItemId,
+      handleAddToCart,
+      handleDecrementCartItem,
+      handleReplaceCartItemCustomization,
+    ],
   );
   const favoriteItemKeyExtractor = useCallback(
     (item: MenuCardItem) => item.id,
@@ -117,7 +136,7 @@ export default function FavoritesScreen() {
         windowSize={7}
         columnWrapperStyle={{ justifyContent: "space-between" }}
         contentContainerStyle={{
-          paddingBottom: activeCartTotalItems > 0 ? 180 : 120,
+          paddingBottom: activeCartTotalItems > 0 ? 240 : 120,
         }}
         showsVerticalScrollIndicator={false}
         ListEmptyComponent={

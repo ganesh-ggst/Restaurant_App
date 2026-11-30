@@ -1,4 +1,5 @@
 import axios, { isAxiosError } from "axios";
+import { runApiRequest } from "./request-dedupe";
 
 import { authApi } from "./auth";
 import { getFriendlyErrorMessage } from "../../utils/friendly-error";
@@ -126,9 +127,10 @@ async function request<T>(
   }
 
   try {
-    const response = await axios.request<ApiEnvelope<T>>({
+    const url = `${API_BASE_URL}${BASE_PATH}${path}`;
+    const sendRequest = () => axios.request<ApiEnvelope<T>>({
       method,
-      url: `${API_BASE_URL}${BASE_PATH}${path}`,
+      url,
       data: body,
       timeout: REQUEST_TIMEOUT_MS,
       headers: {
@@ -136,6 +138,12 @@ async function request<T>(
         Authorization: `Bearer ${accessToken}`,
       },
     });
+    const response = await runApiRequest(
+      method,
+      url,
+      accessToken,
+      sendRequest,
+    );
 
     if (!response.data?.success) {
       throw new Error(

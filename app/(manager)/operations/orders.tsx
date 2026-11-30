@@ -24,6 +24,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Card } from "../../../components/ui/Card";
 import { useAppTheme } from "../../../hooks/useAppTheme";
 import { useCurrentManager } from "../../../hooks/useCurrentManager";
+import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import {
   OperationsOrder,
   operationsApi,
@@ -165,15 +166,15 @@ export default function OperationsOrdersScreen() {
   const ordersLoadSequence = useRef(0);
 
   const loadOrders = useCallback(
-    async (showRefreshIndicator = false) => {
+    async (showRefreshIndicator = false, silent = false) => {
       if (!branchId) {
         setOrders([]);
         setLoading(false);
-        setRefreshing(false);
+        if (!silent) setRefreshing(false);
         return;
       }
       if (cachedOrders?.branchId !== branchId) {
-        setLoading(true);
+        if (!silent) setLoading(true);
         setOrders([]);
       } else if (showRefreshIndicator) {
         setRefreshing(true);
@@ -191,14 +192,20 @@ export default function OperationsOrdersScreen() {
         setOrders(branchOrders);
       } catch (error) {
         if (loadSequence !== ordersLoadSequence.current) return;
-        Alert.alert(
-          "Unable to load orders",
-          error instanceof Error ? error.message : "Please try again.",
-        );
+        if (silent) {
+          console.error("Unable to auto-refresh operations orders.", error);
+        } else {
+          Alert.alert(
+            "Unable to load orders",
+            error instanceof Error ? error.message : "Please try again.",
+          );
+        }
       } finally {
         if (loadSequence === ordersLoadSequence.current) {
-          setLoading(false);
-          setRefreshing(false);
+          if (!silent) {
+            setLoading(false);
+            setRefreshing(false);
+          }
         }
       }
     },
@@ -221,6 +228,16 @@ export default function OperationsOrdersScreen() {
       }
       void loadOrders();
     }, [branchId, loadOrders, managerLoading]),
+  );
+
+  useAutoRefresh(
+    () => loadOrders(false, true),
+    Boolean(branchId) &&
+      !managerLoading &&
+      !loading &&
+      !updatingOrderId &&
+      !refreshing,
+    5_000,
   );
 
   const selectedTab = ORDER_TABS.find((tab) => tab.key === activeTab);

@@ -46,7 +46,12 @@ import {
   CELEBRATION_EMOJIS,
   TIP_OPTIONS,
 } from "../../constants/mockData";
+import { FREE_DELIVERY_MINIMUM } from "../../constants/order";
 import { getDeliverySpeed } from "../../services/api/customer";
+import {
+  getDeliveryBranchDistanceKm,
+  MAX_DELIVERY_DISTANCE_KM,
+} from "../../utils/delivery-branch";
 
 const { height } = Dimensions.get("window");
 
@@ -136,6 +141,7 @@ export const DeliveryCartModal = memo(
     onApplyCoupon,
     onRemoveCoupon,
     onCheckout,
+    onAddAddress,
     onCreateOrder,
     onOrderPlaced,
     isRefreshing = false,
@@ -344,7 +350,7 @@ export const DeliveryCartModal = memo(
         sum + (item.total || getNumericPrice(item.price) * item.quantity),
       0,
     );
-    const itemTotal = cartPricing?.subtotal ?? cartTotal;
+    const itemTotal = cartTotal;
     const couponReference = getCouponReference(cartPricing?.coupon);
     const appliedOfferFromCart = couponReference
       ? offers.find(
@@ -424,7 +430,8 @@ export const DeliveryCartModal = memo(
       ) ??
       activeBranch?.restaurantCharges ??
       {};
-    const isFreeDeliveryEligible = !isDelivery || itemTotal >= 99;
+    const isFreeDeliveryEligible =
+      !isDelivery || itemTotal >= FREE_DELIVERY_MINIMUM;
     const baseDeliveryFee = isDelivery ? charges.delivery || 0 : 0;
     const payableBaseDeliveryFee = isFreeDeliveryEligible
       ? 0
@@ -635,6 +642,31 @@ export const DeliveryCartModal = memo(
     const handlePayPress = async () => {
       if (isSubmittingOrder) return;
       try {
+        const selectedAddressDistanceKm =
+          isDelivery && currentAddress && activeBranch
+            ? getDeliveryBranchDistanceKm(activeBranch, currentAddress)
+            : null;
+        if (
+          selectedAddressDistanceKm !== null &&
+          selectedAddressDistanceKm > MAX_DELIVERY_DISTANCE_KM
+        ) {
+          Alert.alert(
+            "Address Outside Delivery Area",
+            `This restaurant is more than ${MAX_DELIVERY_DISTANCE_KM} km from your selected address. Choose another address or add a new one to continue.`,
+            [
+              {
+                text: "Choose Another Address",
+                onPress: () => setShowAddressModal(true),
+              },
+              {
+                text: "Add Another Address",
+                onPress: () => onAddAddress?.(),
+              },
+              { text: "Cancel", style: "cancel" },
+            ],
+          );
+          return;
+        }
         const checkout = await onCheckout(appliedCoupon?.code);
         if (!checkout) return;
         Alert.alert("Choose Payment Result", "Select a payment outcome.", [
@@ -1827,7 +1859,7 @@ export const DeliveryCartModal = memo(
                       style={{ color: theme.primary }}
                       className="font-semibold text-[13px]"
                     >
-                      Add ₹{formatPrice(99 - itemTotal)} more to get FREE
+                      Add ₹{formatPrice(FREE_DELIVERY_MINIMUM - itemTotal)} more to get FREE
                       Delivery!
                     </Text>
                   </View>
@@ -2031,7 +2063,7 @@ export const DeliveryCartModal = memo(
                               style={{ color: theme.primary }}
                               className="font-semibold text-[12px] mt-0.5"
                             >
-                              Add ₹{formatPrice(99 - itemTotal)} more to get
+                              Add ₹{formatPrice(FREE_DELIVERY_MINIMUM - itemTotal)} more to get
                               FREE Delivery!
                             </Text>
                           )}

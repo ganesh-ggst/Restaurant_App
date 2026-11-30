@@ -39,6 +39,7 @@ export default function OffersScreen() {
     isRefreshingHome,
     handleAddToCart,
     handleDecrementCartItem,
+    handleReplaceCartItemCustomization,
   } = useOrderMode();
   const activeCart = useMemo(
     () => carts[orderMode] || [],
@@ -59,6 +60,14 @@ export default function OffersScreen() {
       );
     }
     return quantities;
+  }, [activeCart]);
+  const cartItemsByMenuItemId = useMemo(() => {
+    const items = new Map<string, any[]>();
+    for (const cartItem of activeCart) {
+      const itemId = String(cartItem.id);
+      items.set(itemId, [...(items.get(itemId) || []), cartItem]);
+    }
+    return items;
   }, [activeCart]);
 
   const params = useLocalSearchParams();
@@ -128,7 +137,7 @@ export default function OffersScreen() {
       <ScrollView
         contentContainerStyle={{
           paddingHorizontal: 16,
-          paddingBottom: activeCartTotalItems > 0 ? 180 : 120,
+          paddingBottom: activeCartTotalItems > 0 ? 240 : 120,
         }}
         showsVerticalScrollIndicator={false}
         refreshControl={
@@ -240,11 +249,18 @@ export default function OffersScreen() {
                       >
                         <MenuListItem
                           item={item}
+                          cartItems={
+                            cartItemsByMenuItemId.get(String(item.id)) || []
+                          }
+                          allCartItems={activeCart}
                           cartQuantity={
                             cartQuantityByMenuItemId.get(String(item.id)) || 0
                           }
                           onAddToCart={handleAddToCart}
                           onDecrement={handleDecrementCartItem}
+                          onReplaceCartItem={
+                            handleReplaceCartItemCustomization
+                          }
                         />
                       </View>
                     ))}

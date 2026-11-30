@@ -1,4 +1,5 @@
 import axios, { isAxiosError } from "axios";
+import { runApiRequest } from "./request-dedupe";
 
 import { authApi } from "./auth";
 import { getFriendlyErrorMessage } from "../../utils/friendly-error";
@@ -214,9 +215,10 @@ async function request<T>(
   }
 
   try {
-    const response = await axios.request<ApiEnvelope<T>>({
+    const url = `${API_BASE_URL}/api/${resource}${path}`;
+    const sendRequest = () => axios.request<ApiEnvelope<T>>({
       method,
-      url: `${API_BASE_URL}/api/${resource}${path}`,
+      url,
       data: body,
       timeout: REQUEST_TIMEOUT_MS,
       headers: {
@@ -224,6 +226,12 @@ async function request<T>(
         Authorization: `Bearer ${accessToken}`,
       },
     });
+    const response = await runApiRequest(
+      method,
+      url,
+      accessToken,
+      sendRequest,
+    );
     const hasSuccessFlag =
       response.data !== null &&
       typeof response.data === "object" &&
@@ -504,15 +512,14 @@ export const operationsApi = {
     formData.append("folder", folder);
 
     try {
-      const response = await axios.post<ApiEnvelope<unknown>>(
-        `${API_BASE_URL}/api/operations/upload-images${
-          branchId ? `?branchId=${encode(branchId)}` : ""
-        }`,
-        formData,
-        {
+      const url = `${API_BASE_URL}/api/operations/upload-images${
+        branchId ? `?branchId=${encode(branchId)}` : ""
+      }`;
+      const response = await runApiRequest("POST", url, accessToken, () =>
+        axios.post<ApiEnvelope<unknown>>(url, formData, {
           timeout: 60_000,
           headers: { Authorization: `Bearer ${accessToken}` },
-        },
+        }),
       );
       if (!response.data?.success) {
         throw new Error(

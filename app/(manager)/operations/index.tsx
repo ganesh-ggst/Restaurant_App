@@ -36,6 +36,7 @@ import {
 
 import { Card } from "../../../components/ui/Card";
 import { useAppTheme } from "../../../hooks/useAppTheme";
+import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { useCurrentManager } from "../../../hooks/useCurrentManager";
 import { customerApi } from "../../../services/api/customer";
 import {
@@ -454,13 +455,18 @@ export default function OperationsDashboardScreen() {
     };
   }, []);
 
-  const loadDashboard = useCallback(async (isPullToRefresh = false) => {
+  const loadDashboard = useCallback(async (
+    isPullToRefresh = false,
+    silent = false,
+  ) => {
     if (isPullToRefresh) setRefreshing(true);
-    setError("");
-    setDataWarning("");
-    setIsCheckedIn(null);
-    setCheckInStatusLoading(true);
-    setCheckInStatusError("");
+    if (!silent) {
+      setError("");
+      setDataWarning("");
+      setIsCheckedIn(null);
+      setCheckInStatusLoading(true);
+      setCheckInStatusError("");
+    }
     try {
       const dashboardData = await operationsApi.getDashboard(
         currentManager?.branchId,
@@ -468,6 +474,8 @@ export default function OperationsDashboardScreen() {
       if (typeof dashboardData.checkIn?.isCheckedIn !== "boolean") {
         throw new Error("The dashboard did not return your check-in status.");
       }
+      setError("");
+      setCheckInStatusError("");
       setDashboard(dashboardData);
       setIsCheckedIn(dashboardData.checkIn.isCheckedIn);
       const dashboardCategories = Array.isArray(dashboardData.categories)
@@ -572,26 +580,20 @@ export default function OperationsDashboardScreen() {
         loadError instanceof Error
           ? loadError.message
           : "Unable to load operations data.";
-      setError(message);
-      setCheckInStatusError(message);
+      if (silent) {
+        console.error("Unable to auto-refresh operations dashboard.", loadError);
+      } else {
+        setError(message);
+        setCheckInStatusError(message);
+      }
     } finally {
-      setCheckInStatusLoading(false);
-      setLoading(false);
-      setRefreshing(false);
+      if (!silent) {
+        setCheckInStatusLoading(false);
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, [currentManager]);
-
-  const refreshNotificationStatus = useCallback(async () => {
-    try {
-      const page = await managerProfileApi.getNotifications(1, 20, true);
-      setUnreadCount(page.unreadCount);
-    } catch (error) {
-      console.error(
-        "Unable to load operations manager notification status",
-        error instanceof Error ? error.message : error,
-      );
-    }
-  }, []);
 
   useFocusEffect(
     useCallback(() => {
@@ -602,16 +604,23 @@ export default function OperationsDashboardScreen() {
     }, [currentManager, loadDashboard, managerLoading]),
   );
 
-  useFocusEffect(
-    useCallback(() => {
-      if (managerLoading || !currentManager) return;
-      void refreshNotificationStatus();
-      const interval = setInterval(
-        () => void refreshNotificationStatus(),
-        30_000,
-      );
-      return () => clearInterval(interval);
-    }, [currentManager, managerLoading, refreshNotificationStatus]),
+  useAutoRefresh(
+    () => loadDashboard(false, true),
+    Boolean(currentManager) &&
+      !managerLoading &&
+      !loading &&
+      !refreshing &&
+      !savingItemId &&
+      !savingCategory &&
+      !savingOffer &&
+      !togglingOfferId &&
+      !isCheckingOut &&
+      !isCandidateModalOpen &&
+      !isCategoryManagerOpen &&
+      !isOfferManagerOpen &&
+      !isOfferFormOpen &&
+      offerKeyboardHeight === 0,
+    15_000,
   );
 
   useEffect(() => {

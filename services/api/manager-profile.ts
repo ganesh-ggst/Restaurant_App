@@ -1,4 +1,5 @@
 import axios, { isAxiosError } from "axios";
+import { runApiRequest } from "./request-dedupe";
 
 import { authApi } from "./auth";
 import { getFriendlyErrorMessage } from "../../utils/friendly-error";
@@ -121,15 +122,16 @@ async function request<T>(
   }
 
   try {
-    const response = await axios.request<ApiEnvelope<T>>({
-      method,
-      url:
-        path.startsWith("/operations/notifications") ||
-        path.startsWith("/dine-in/manager/notifications")
-          ? `${API_BASE_URL}/api${path}`
-        : path.startsWith("/notifications")
+    const url =
+      path.startsWith("/operations/notifications") ||
+      path.startsWith("/dine-in/manager/notifications")
         ? `${API_BASE_URL}/api${path}`
-        : `${API_BASE_URL}/api/manager-profile${path}`,
+        : path.startsWith("/notifications")
+          ? `${API_BASE_URL}/api${path}`
+          : `${API_BASE_URL}/api/manager-profile${path}`;
+    const sendRequest = () => axios.request<ApiEnvelope<T>>({
+      method,
+      url,
       data: body,
       timeout: REQUEST_TIMEOUT_MS,
       headers: {
@@ -137,6 +139,12 @@ async function request<T>(
         Authorization: `Bearer ${accessToken}`,
       },
     });
+    const response = await runApiRequest(
+      method,
+      url,
+      accessToken,
+      sendRequest,
+    );
 
     if (!response.data?.success) {
       throw new Error(

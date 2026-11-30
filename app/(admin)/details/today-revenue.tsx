@@ -5,6 +5,7 @@ import { ActivityIndicator, Pressable, RefreshControl, ScrollView, Text, View } 
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { Card } from "../../../components/ui/Card";
+import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { useAppTheme } from "../../../hooks/useAppTheme";
 import {
   adminDashboardApi,
@@ -26,22 +27,32 @@ export default function TodayRevenueDetail() {
   const [error, setError] = useState("");
   const hasLoaded = useRef(false);
 
-  const load = useCallback(async (forceRefresh = false) => {
-    if (forceRefresh && hasLoaded.current) setRefreshing(true);
-    else setLoading(true);
-    setError("");
+  const load = useCallback(async (
+    forceRefresh = false,
+    silent = false,
+  ) => {
+    if (forceRefresh && hasLoaded.current && !silent) setRefreshing(true);
+    else if (!silent) setLoading(true);
+    if (!silent) setError("");
     try {
       setData(await adminDashboardApi.getTodayLiveRevenue(forceRefresh));
+      setError("");
       hasLoaded.current = true;
     } catch (loadError) {
-      setError(
-        loadError instanceof Error
-          ? loadError.message
-          : "Unable to load today's live revenue.",
-      );
+      if (silent) {
+        console.error("Unable to auto-refresh today's live revenue.", loadError);
+      } else {
+        setError(
+          loadError instanceof Error
+            ? loadError.message
+            : "Unable to load today's live revenue.",
+        );
+      }
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (!silent) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, []);
 
@@ -50,6 +61,8 @@ export default function TodayRevenueDetail() {
       void load(true);
     }, [load]),
   );
+
+  useAutoRefresh(() => load(true, true), !loading && !refreshing, 10_000);
 
   return (
     <SafeAreaView className="flex-1" style={{ backgroundColor: theme.bg }}>

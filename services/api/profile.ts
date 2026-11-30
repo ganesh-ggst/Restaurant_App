@@ -1,12 +1,17 @@
 import axios, { isAxiosError } from "axios";
+import { runApiRequest } from "./request-dedupe";
 
-import { authApi } from "./auth";
+import {
+  authApi,
+  notifyInvalidAuthSession,
+} from "./auth";
 import { getFriendlyErrorMessage } from "../../utils/friendly-error";
 import {
   getAccountCacheScope,
   getPersistentCache,
   invalidatePersistentCache,
 } from "./persistent-cache";
+import { invalidateNearbyBranchCache } from "./customer";
 
 interface ApiEnvelope<T> {
   success: boolean;
@@ -142,6 +147,7 @@ async function request<T>(
   method: "GET" | "POST" | "PATCH" | "DELETE",
   path: string,
   body?: Record<string, unknown>,
+  accessTokenOverride?: string,
 ): Promise<T | undefined> {
   if (!API_BASE_URL) {
     throw new Error(
@@ -151,15 +157,19 @@ async function request<T>(
     );
   }
 
-  const accessToken = await authApi.getAccessToken();
+  const accessToken =
+    accessTokenOverride !== undefined
+      ? accessTokenOverride
+      : await authApi.getAccessToken();
   if (!accessToken) {
     throw new Error(getFriendlyErrorMessage("Your login session is missing."));
   }
 
   try {
-    const response = await axios.request<ApiEnvelope<T>>({
+    const url = `${API_BASE_URL}/api${path}`;
+    const sendRequest = () => axios.request<ApiEnvelope<T>>({
       method,
-      url: `${API_BASE_URL}/api${path}`,
+      url,
       data: body,
       timeout: REQUEST_TIMEOUT_MS,
       headers: {
@@ -167,6 +177,12 @@ async function request<T>(
         Authorization: `Bearer ${accessToken}`,
       },
     });
+    const response = await runApiRequest(
+      method,
+      url,
+      accessToken,
+      sendRequest,
+    );
 
     if (!response.data?.success) {
       throw new Error(
@@ -290,6 +306,31 @@ function normalizeUserProfile(profile: UserProfileResponse): UserProfile {
 }
 
 export const profileApi = {
+  async verifyCurrentSession(accessToken: string): Promise<void> {
+    try {
+      const profile = requireData(
+        await request<UserProfileResponse>(
+          "GET",
+          "/users/me",
+          undefined,
+          accessToken,
+        ),
+        "The server did not return your profile.",
+      );
+      const normalizedProfile = normalizeUserProfile(profile);
+      if (!normalizedProfile.id) {
+        throw new Error("The server returned an invalid user profile.");
+      }
+      await authApi.rememberCacheUserId(normalizedProfile.id);
+    } catch (error) {
+      if (error instanceof Error && /user not found/i.test(error.message)) {
+        await authApi.clearLocalSession();
+        notifyInvalidAuthSession();
+      }
+      throw error;
+    }
+  },
+
   async sendPhoneChangeOtp(phone: string): Promise<void> {
     await request("POST", "/users/me/phone/send-otp", {
       phone: normalizeMobileNumber(phone),
@@ -405,16 +446,19 @@ export const profileApi = {
     );
 
     try {
-      const response = await axios.patch<
-        ApiEnvelope<{
-          avatarUrl?: unknown;
-          avatar?: unknown;
-          user?: UserProfileResponse;
-        }>
-      >(`${API_BASE_URL}/api/users/me/avatar`, formData, {
-        timeout: 60_000,
-        headers: { Authorization: `Bearer ${accessToken}` },
-      });
+      const url = `${API_BASE_URL}/api/users/me/avatar`;
+      const response = await runApiRequest("PATCH", url, accessToken, () =>
+        axios.patch<
+          ApiEnvelope<{
+            avatarUrl?: unknown;
+            avatar?: unknown;
+            user?: UserProfileResponse;
+          }>
+        >(url, formData, {
+          timeout: 60_000,
+          headers: { Authorization: `Bearer ${accessToken}` },
+        }),
+      );
       if (!response.data?.success) {
         throw new Error(
           getFriendlyErrorMessage(
@@ -504,13 +548,26 @@ export const profileApi = {
     );
   },
 
-  async getAddress(id: string): Promise<CustomerAddress> {
-    return requireData(
-      await request<CustomerAddress>(
-        "GET",
-        `/addresses/${encodeURIComponent(id)}`,
-      ),
-      "The server did not return this address.",
+  async getAddress(
+    id: string,
+    forceRefresh = false,
+    onUpdate?: (address: CustomerAddress) => void,
+  ): Promise<CustomerAddress> {
+    const cacheKey = await getAccountCacheKey(`address:${id}`);
+    return getPersistentCache(
+      cacheKey,
+      5 * 60 * 1000,
+      forceRefresh,
+      async () =>
+        requireData(
+          await request<CustomerAddress>(
+            "GET",
+            `/addresses/${encodeURIComponent(id)}`,
+          ),
+          "The server did not return this address.",
+        ),
+      onUpdate,
+      true,
     );
   },
 
@@ -549,6 +606,7 @@ export const profileApi = {
     );
     await invalidateAccountCache("addresses");
     await invalidateAccountCache(`address:${id}`);
+    await invalidateNearbyBranchCache(id);
   },
 
   async deleteAddress(id: string): Promise<void> {
