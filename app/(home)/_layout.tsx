@@ -1688,7 +1688,6 @@ export default function HomeLayout() {
           : "dine-in";
     const address =
       mode === "Delivery" ? activeAddress?.id : undefined;
-    if (mode === "Delivery" && !address && !isGuest) return;
     const applyMenuItems = (items: CustomerMenuItem[]) => {
       if (requestId !== deliveryMenuRequestId.current) return;
       rawMenuItemsRef.current = items;
@@ -1749,7 +1748,6 @@ export default function HomeLayout() {
     activeBranch?.id,
     activeBranch?.isActive,
     activeBranch?.isOnline,
-    isGuest,
     menuRefreshVersion,
     mode,
   ]);
