@@ -36,6 +36,7 @@ import { Card } from "../../components/ui/Card";
 import { Input } from "../../components/ui/Input";
 import { useAppTheme } from "../../hooks/useAppTheme";
 import { api } from "../../services/api";
+import { startOtpAutofill, stopOtpAutofill } from "../../services/otp-autofill";
 import {
   authScreenMediaApi,
   type ActiveAuthScreenMedia,
@@ -266,9 +267,18 @@ export default function LoginScreen() {
     const fullPhoneNumber = `+91${phone}`;
 
     try {
+      try {
+        startOtpAutofill(true);
+      } catch (error) {
+        console.warn("Automatic SMS OTP reading is unavailable.", error);
+      }
+
       await api.sendOtp(fullPhoneNumber);
 
-      if (otpRequestVersion.current !== requestVersion) return;
+      if (otpRequestVersion.current !== requestVersion) {
+        stopOtpAutofill();
+        return;
+      }
 
       router.push({
         pathname: "/(auth)/verify-otp",
@@ -281,6 +291,7 @@ export default function LoginScreen() {
         },
       });
     } catch (err) {
+      stopOtpAutofill();
       if (otpRequestVersion.current !== requestVersion) return;
 
       setError(

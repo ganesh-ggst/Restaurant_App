@@ -3,7 +3,6 @@ import * as SplashScreen from "expo-splash-screen";
 import { useColorScheme } from "nativewind";
 import { useEffect, useState } from "react";
 import { Alert, AppState, Platform } from "react-native";
-import Constants from "expo-constants";
 import "../global.css";
 import {
   subscribeToAuthSessionChanges,
@@ -13,7 +12,11 @@ import {
 import { useAppTheme } from "../hooks/useAppTheme";
 import { startRealtimeUpdates } from "../services/realtime";
 import { loadThemePreference } from "../services/theme-preference";
-import { registerPushDeviceForUser } from "../services/push-notifications";
+import {
+  registerPushDeviceForUser,
+  showWelcomeNotification,
+} from "../services/push-notifications";
+import { isExpoGo } from "../services/speech-recognition";
 
 type NotificationsModule = typeof import("expo-notifications");
 
@@ -64,8 +67,14 @@ export default function RootLayout() {
   }, []);
 
   useEffect(() => {
+    void showWelcomeNotification().catch((error: unknown) => {
+      console.error("Unable to show the welcome notification.", error);
+    });
+  }, []);
+
+  useEffect(() => {
     const notifications = getNotificationsModule();
-    if (!notifications || Constants.expoGoConfig) return;
+    if (!notifications || isExpoGo()) return;
 
     notifications.setNotificationHandler({
       handleNotification: async () => ({
@@ -114,14 +123,6 @@ export default function RootLayout() {
       isActive = false;
     };
   }, [setColorScheme]);
-
-  useEffect(() => {
-    if (!themeRestored) return;
-
-    void SplashScreen.hideAsync().catch((error: unknown) => {
-      console.error("Unable to hide the native splash screen.", error);
-    });
-  }, [themeRestored]);
 
   if (!themeRestored) return null;
 

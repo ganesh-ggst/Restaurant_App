@@ -1,5 +1,6 @@
 import { useEvent, useEventListener } from "expo";
 import { useCallback, useEffect, useRef, useState } from "react";
+import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { VideoView, useVideoPlayer } from "expo-video";
@@ -17,6 +18,7 @@ import { authApi } from "../services/api/auth";
 import { authScreenMediaApi } from "../services/api/auth-screen-media";
 import { managerProfileApi } from "../services/api/manager-profile";
 import { profileApi } from "../services/api/profile";
+import { prefetchInitialScreen } from "../services/initial-screen-prefetch";
 import {
   getAuthDestination,
   isAuthDestination,
@@ -24,6 +26,10 @@ import {
   type AuthDestination,
 } from "../services/authRouting";
 import { hasCompletedInitialPermissions } from "../services/initial-permissions";
+
+const SPLASH_MEDIA_LOAD_TIMEOUT_MS = 8_000;
+const SPLASH_VIDEO_MAX_DURATION_MS = 10_000;
+const SPLASH_STATIC_DURATION_MS = 1_000;
 
 function isExpiredSessionError(error: unknown): boolean {
   return (
@@ -85,6 +91,7 @@ export default function AuthSplashScreen() {
     isGuest?: string;
   }>();
   const hasNavigated = useRef(false);
+  const prefetchedScreens = useRef(new Set<string>());
   const [destination, setDestination] = useState<AuthDestination | undefined>(
     () =>
       isAuthDestination(routeDestination) ? routeDestination : undefined,
@@ -96,34 +103,18 @@ export default function AuthSplashScreen() {
   );
   const [sessionError, setSessionError] = useState("");
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
-  const [mediaLoading, setMediaLoading] = useState(false);
+  const [mediaLoadedForBranch, setMediaLoadedForBranch] = useState<
+    string | undefined | null
+  >(null);
   const [errorMessage, setErrorMessage] = useState("");
-
-  const showInitialPermissions = useCallback(
-    (nextDestination?: AuthDestination) => {
-      router.replace({
-        pathname: "/permissions",
-        params: {
-          ...(nextDestination ? { destination: nextDestination } : {}),
-          ...(phone ? { phone } : {}),
-          ...(branchId ? { branchId } : {}),
-          ...(isGuest ? { isGuest: "true" } : {}),
-        },
-      });
-    },
-    [branchId, isGuest, phone, router],
-  );
+  const [splashFinished, setSplashFinished] = useState(false);
+  const nativeSplashHidden = useRef(false);
 
   const restoreSession = useCallback(async () => {
     setSessionLoading(true);
     setSessionError("");
 
     try {
-      if (!(await hasCompletedInitialPermissions())) {
-        showInitialPermissions();
-        return;
-      }
-
       const accessToken = await authApi.getAccessToken();
       if (!accessToken) {
         setDestination("/(home)/(tabs)");
@@ -170,7 +161,7 @@ export default function AuthSplashScreen() {
     } finally {
       setSessionLoading(false);
     }
-  }, [routeBranchId, showInitialPermissions]);
+  }, [routeBranchId]);
 
   useEffect(() => {
     if (!isAuthDestination(routeDestination)) {
@@ -184,8 +175,39 @@ export default function AuthSplashScreen() {
     return undefined;
   }, [restoreSession, routeDestination]);
 
+  useEffect(() => {
+    if (
+      !isAuthDestination(destination) ||
+      destination === "/(auth)/login" ||
+      sessionLoading ||
+      sessionError
+    ) {
+      return;
+    }
+
+    const prefetchKey = `${destination}:${branchId || ""}:${isGuest}`;
+    if (prefetchedScreens.current.has(prefetchKey)) return;
+    prefetchedScreens.current.add(prefetchKey);
+
+    void prefetchInitialScreen(destination, branchId, isGuest).catch(
+      (error: unknown) => {
+        console.warn(
+          "Unable to prefetch first-screen data during splash.",
+          error,
+        );
+      },
+    );
+  }, [branchId, destination, isGuest, sessionError, sessionLoading]);
+
   const continueToDestination = useCallback(() => {
-    if (!isAuthDestination(destination) || hasNavigated.current) return;
+    if (
+      !isAuthDestination(destination) ||
+      sessionLoading ||
+      sessionError ||
+      hasNavigated.current
+    ) {
+      return;
+    }
 
     hasNavigated.current = true;
     const params = {
@@ -221,28 +243,48 @@ export default function AuthSplashScreen() {
             : "Unable to check whether permission setup is complete.",
         );
       });
-  }, [branchId, destination, isGuest, phone, router]);
+  }, [
+    branchId,
+    destination,
+    isGuest,
+    phone,
+    router,
+    sessionError,
+    sessionLoading,
+  ]);
+
+  const finishSplash = useCallback(() => {
+    setSplashFinished(true);
+  }, []);
 
   useEffect(() => {
-    if (!isAuthDestination(destination) || sessionLoading || sessionError) {
-      return;
-    }
+    if (splashFinished) continueToDestination();
+  }, [continueToDestination, splashFinished]);
 
+  useEffect(() => {
+    if (splashFinished) return;
+
+    const mediaReady = mediaLoadedForBranch === branchId;
+    const timeoutMs = !mediaReady
+      ? SPLASH_MEDIA_LOAD_TIMEOUT_MS
+      : videoUrl
+        ? SPLASH_VIDEO_MAX_DURATION_MS
+        : SPLASH_STATIC_DURATION_MS;
+    const timeout = setTimeout(finishSplash, timeoutMs);
+
+    return () => clearTimeout(timeout);
+  }, [
+    branchId,
+    finishSplash,
+    mediaLoadedForBranch,
+    splashFinished,
+    videoUrl,
+  ]);
+
+  useEffect(() => {
     let isCurrent = true;
 
     const loadSplashVideo = async () => {
-      if (!(await hasCompletedInitialPermissions())) {
-        if (isCurrent) {
-          hasNavigated.current = true;
-          showInitialPermissions(
-            isAuthDestination(routeDestination) ? routeDestination : undefined,
-          );
-        }
-        return;
-      }
-
-      setMediaLoading(true);
-      setErrorMessage("");
       const applySplashMedia = (
         media: Awaited<ReturnType<typeof authScreenMediaApi.getActive>>,
       ) => {
@@ -272,7 +314,7 @@ export default function AuthSplashScreen() {
           );
         }
       } finally {
-        if (isCurrent) setMediaLoading(false);
+        if (isCurrent) setMediaLoadedForBranch(branchId);
       }
     };
 
@@ -280,29 +322,34 @@ export default function AuthSplashScreen() {
     return () => {
       isCurrent = false;
     };
-  }, [
-    branchId,
-    destination,
-    routeDestination,
-    sessionError,
-    sessionLoading,
-    showInitialPermissions,
-  ]);
+  }, [branchId]);
+
+  const hideNativeSplash = useCallback(() => {
+    if (nativeSplashHidden.current) return;
+    nativeSplashHidden.current = true;
+    void SplashScreen.hideAsync().catch((error: unknown) => {
+      console.error("Unable to hide the native splash screen.", error);
+    });
+  }, []);
 
   const displayedError = sessionError || errorMessage;
+  const mediaLoading = mediaLoadedForBranch !== branchId;
   const loading = sessionLoading || mediaLoading;
   const handleContinue = sessionError
     ? () => void restoreSession()
-    : continueToDestination;
+    : finishSplash;
 
   return (
-    <View style={[styles.container, { backgroundColor: theme.bg }]}>
+    <View
+      onLayout={hideNativeSplash}
+      style={[styles.container, { backgroundColor: theme.bg }]}
+    >
       <StatusBar hidden />
       {videoUrl ? (
         <SplashVideo
           uri={videoUrl}
           onPlaybackError={setErrorMessage}
-          onPlaybackEnd={continueToDestination}
+          onPlaybackEnd={finishSplash}
         />
       ) : (
         <View style={styles.branding}>

@@ -30,6 +30,7 @@ import type {
 import { authApi } from "../../../../services/api/auth";
 import {
   getPushNotificationSettings,
+  isPushNotificationsSupported,
   setPushOffersEnabled,
 } from "../../../../services/push-notifications";
 
@@ -45,6 +46,7 @@ export default function NotificationsScreen() {
   const router = useRouter();
   const theme = useAppTheme();
   const insets = useSafeAreaInsets();
+  const pushNotificationsSupported = isPushNotificationsSupported();
   const [page, setPage] = useState<NotificationPage | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -112,6 +114,8 @@ export default function NotificationsScreen() {
   );
 
   const updateOffersPreference = async (enabled: boolean) => {
+    if (!pushNotificationsSupported) return;
+
     setUpdating(true);
     setError("");
     try {
@@ -315,6 +319,17 @@ export default function NotificationsScreen() {
         }}
       >
         <ProfileError message={error} />
+        {!pushNotificationsSupported ? (
+          <View
+            className="mb-5 rounded-xl border p-4"
+            style={{ backgroundColor: theme.card, borderColor: theme.border }}
+          >
+            <Text className="text-sm" style={{ color: theme.muted }}>
+              Offer push preferences are unavailable in Expo Go. Install and
+              open a development or release build to manage this setting.
+            </Text>
+          </View>
+        ) : null}
         <View
           className="mb-5 flex-row items-center rounded-2xl border p-4"
           style={{ backgroundColor: theme.card, borderColor: theme.border }}
@@ -336,7 +351,9 @@ export default function NotificationsScreen() {
           <Switch
             value={offersEnabled}
             onValueChange={(enabled) => void updateOffersPreference(enabled)}
-            disabled={updating || offersLoading}
+            disabled={
+              updating || offersLoading || !pushNotificationsSupported
+            }
             trackColor={{ false: theme.border, true: theme.primary }}
             accessibilityLabel="Offers and promotions notifications"
           />

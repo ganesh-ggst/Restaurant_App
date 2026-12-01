@@ -1,4 +1,3 @@
-import Constants from "expo-constants";
 import * as ImagePicker from "expo-image-picker";
 import * as Location from "expo-location";
 import * as MediaLibrary from "expo-media-library/legacy";
@@ -12,7 +11,7 @@ import {
   isExpoGo,
 } from "./speech-recognition";
 
-const FLOW_COMPLETE_KEY = "restaurant.initialPermissions.allPermissionsV5";
+const FLOW_COMPLETE_KEY = "restaurant.initialPermissions.allPermissionsV6";
 
 export interface InitialPermissionResult {
   label: string;
@@ -34,9 +33,14 @@ export async function hasCompletedInitialPermissions(): Promise<boolean> {
   return (await SecureStore.getItemAsync(FLOW_COMPLETE_KEY)) === "true";
 }
 
-export async function requestInitialPermissions(): Promise<
-  InitialPermissionResult[]
-> {
+export async function markInitialPermissionsComplete(): Promise<void> {
+  if (Platform.OS === "web") return;
+  await SecureStore.setItemAsync(FLOW_COMPLETE_KEY, "true");
+}
+
+export async function requestInitialPermissions(
+  shouldContinue: () => boolean = () => true,
+): Promise<InitialPermissionResult[]> {
   if (Platform.OS === "web") return [];
 
   const results: InitialPermissionResult[] = [];
@@ -44,6 +48,8 @@ export async function requestInitialPermissions(): Promise<
     label: string,
     request: () => Promise<InitialPermissionResult>,
   ): Promise<void> => {
+    if (!shouldContinue()) return;
+
     try {
       results.push(await request());
     } catch (error) {
@@ -76,7 +82,7 @@ export async function requestInitialPermissions(): Promise<
   await collect("Microphone", async () => {
     const speechRecognition = getSpeechRecognitionPackage();
     if (!speechRecognition) {
-      if (Constants.expoGoConfig || isExpoGo()) {
+      if (isExpoGo()) {
         return { label: "Microphone", status: "notRequired" };
       }
       const loadError = getSpeechRecognitionLoadError();
@@ -92,7 +98,7 @@ export async function requestInitialPermissions(): Promise<
   });
 
   await collect("Phone", async () => {
-    if (Platform.OS !== "android" || Constants.expoGoConfig || isExpoGo()) {
+    if (Platform.OS !== "android" || isExpoGo()) {
       return { label: "Phone", status: "notRequired" };
     }
 
@@ -114,7 +120,7 @@ export async function requestInitialPermissions(): Promise<
   });
 
   await collect("Photos and videos", async () => {
-    if (Constants.expoGoConfig || isExpoGo()) {
+    if (isExpoGo()) {
       return { label: "Photos and videos", status: "notRequired" };
     }
 
@@ -124,6 +130,8 @@ export async function requestInitialPermissions(): Promise<
     );
   });
 
-  await SecureStore.setItemAsync(FLOW_COMPLETE_KEY, "true");
+  if (shouldContinue()) {
+    await markInitialPermissionsComplete();
+  }
   return results;
 }

@@ -458,6 +458,7 @@ export default function OperationsDashboardScreen() {
   const loadDashboard = useCallback(async (
     isPullToRefresh = false,
     silent = false,
+    forceRefresh = false,
   ) => {
     if (isPullToRefresh) setRefreshing(true);
     if (!silent) {
@@ -470,6 +471,7 @@ export default function OperationsDashboardScreen() {
     try {
       const dashboardData = await operationsApi.getDashboard(
         currentManager?.branchId,
+        forceRefresh,
       );
       if (typeof dashboardData.checkIn?.isCheckedIn !== "boolean") {
         throw new Error("The dashboard did not return your check-in status.");
@@ -499,15 +501,15 @@ export default function OperationsDashboardScreen() {
         branchMenuItemsResult,
       ] =
         await Promise.allSettled([
-          operationsApi.getInventory(),
-          operationsApi.getInventoryCandidates(),
-          managerProfileApi.getNotifications(1, 20, true),
-          operationsApi.getManagerOffers(),
-          operationsApi.getAllOrders(),
+          operationsApi.getInventory(forceRefresh),
+          operationsApi.getInventoryCandidates(forceRefresh),
+          managerProfileApi.getNotifications(1, 20, true, forceRefresh),
+          operationsApi.getManagerOffers(forceRefresh),
+          operationsApi.getAllOrders(forceRefresh),
           customerApi.getMenuItems({
             branchId: currentManager?.branchId || dashboardData.branch._id,
             stock: "all",
-          }, true),
+          }, forceRefresh),
         ]);
       const supportingErrors: string[] = [];
 
@@ -605,7 +607,7 @@ export default function OperationsDashboardScreen() {
   );
 
   useAutoRefresh(
-    () => loadDashboard(false, true),
+    () => loadDashboard(false, true, true),
     Boolean(currentManager) &&
       !managerLoading &&
       !loading &&
@@ -702,7 +704,7 @@ export default function OperationsDashboardScreen() {
 
   const reloadOffers = async () => {
     try {
-      const managerOffers = await operationsApi.getManagerOffers();
+      const managerOffers = await operationsApi.getManagerOffers(true);
       setOffers(managerOffers);
       setActiveOffers(
         managerOffers.filter((offer) => offer.isActive === true),
@@ -1100,7 +1102,7 @@ export default function OperationsDashboardScreen() {
               try {
                 let orders: OperationsOrder[];
                 try {
-                  orders = await operationsApi.getAllOrders();
+                  orders = await operationsApi.getAllOrders(true);
                 } catch (orderError) {
                   Alert.alert(
                     "Unable to Verify Orders",
@@ -1144,8 +1146,8 @@ export default function OperationsDashboardScreen() {
 
   const refreshQuickInventory = async () => {
     const [inventoryData, candidateData] = await Promise.all([
-      operationsApi.getInventory(),
-      operationsApi.getInventoryCandidates(),
+      operationsApi.getInventory(true),
+      operationsApi.getInventoryCandidates(true),
     ]);
     setInventory(inventoryData.filter(isOperationsMenuItem));
     setCandidates(candidateData.filter(isOperationsMenuItem));
@@ -1406,7 +1408,7 @@ export default function OperationsDashboardScreen() {
                   {checkInStatusError}
                 </Text>
                 <Pressable
-                  onPress={() => void loadDashboard()}
+                  onPress={() => void loadDashboard(false, false, true)}
                   className="rounded-xl px-5 py-3"
                   style={{ backgroundColor: theme.primary }}
                 >
@@ -1446,7 +1448,7 @@ export default function OperationsDashboardScreen() {
           <Pressable
             onPress={() => {
               setLoading(true);
-              void loadDashboard();
+              void loadDashboard(false, false, true);
             }}
             className="items-center rounded-xl py-3"
             style={{ backgroundColor: theme.primary }}
@@ -1464,7 +1466,7 @@ export default function OperationsDashboardScreen() {
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
-              onRefresh={() => void loadDashboard(true)}
+              onRefresh={() => void loadDashboard(true, false, true)}
               tintColor={theme.primary}
               colors={[theme.primary]}
             />

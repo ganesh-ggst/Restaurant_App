@@ -22,6 +22,11 @@ import { api } from "../../services/api";
 import { managerProfileApi } from "../../services/api/manager-profile";
 import { addFavoriteIfMissing } from "../../services/customer-favorites";
 import {
+  startOtpAutofill,
+  stopOtpAutofill,
+  subscribeToOtpAutofill,
+} from "../../services/otp-autofill";
+import {
   getAuthDestination,
   isKnownManagerType,
 } from "../../services/authRouting";
@@ -65,6 +70,7 @@ export default function VerifyOtpScreen() {
       }
 
       verificationInProgress.current = true;
+      stopOtpAutofill();
       setLoading(true);
       setError("");
       Keyboard.dismiss();
@@ -151,6 +157,25 @@ export default function VerifyOtpScreen() {
   );
 
   useEffect(() => {
+    try {
+      startOtpAutofill();
+    } catch (error) {
+      console.warn("Automatic SMS OTP reading is unavailable.", error);
+    }
+
+    const unsubscribe = subscribeToOtpAutofill((otp) => {
+      setCode(otp);
+      setError("");
+      void handleVerifyCode(otp);
+    });
+
+    return () => {
+      unsubscribe();
+      stopOtpAutofill();
+    };
+  }, [handleVerifyCode]);
+
+  useEffect(() => {
     if (resendSeconds === 0) {
       return;
     }
@@ -169,11 +194,17 @@ export default function VerifyOtpScreen() {
     setResending(true);
     setError("");
     try {
+      try {
+        startOtpAutofill(true);
+      } catch (error) {
+        console.warn("Automatic SMS OTP reading is unavailable.", error);
+      }
       const result = await api.resendOtp(normalizedPhone);
       setCode("");
       setResendSeconds(result.resendAvailableInSeconds);
       inputRef.current?.focus();
     } catch (err) {
+      stopOtpAutofill();
       setError(
         err instanceof Error
           ? err.message
@@ -299,6 +330,9 @@ export default function VerifyOtpScreen() {
                   }}
                   keyboardType="number-pad"
                   maxLength={6}
+                  autoComplete={
+                    Platform.OS === "android" ? "sms-otp" : "one-time-code"
+                  }
                   caretHidden={true}
                   className="absolute w-full h-full opacity-0"
                 />

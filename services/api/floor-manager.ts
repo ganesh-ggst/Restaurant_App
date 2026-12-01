@@ -3,6 +3,10 @@ import { runApiRequest } from "./request-dedupe";
 
 import { authApi } from "./auth";
 import { getFriendlyErrorMessage } from "../../utils/friendly-error";
+import {
+  getAccountCacheScope,
+  getPersistentCache,
+} from "./persistent-cache";
 
 interface ApiEnvelope<T> {
   success: boolean;
@@ -194,57 +198,87 @@ function requireData<T>(data: T | undefined, message: string): T {
   return data;
 }
 
+async function getFloorManagerCacheKey(resource: string): Promise<string> {
+  const token = await authApi.getAccessToken();
+  if (!token) {
+    throw new Error(getFriendlyErrorMessage("Your login session is missing."));
+  }
+  const identity = (await authApi.getCacheUserId()) || token;
+  return `customer:${getAccountCacheScope(identity)}:floor-manager:${resource}`;
+}
+
+async function getCachedFloorManagerData<T>(
+  resource: string,
+  forceRefresh: boolean,
+  load: () => Promise<T>,
+): Promise<T> {
+  return getPersistentCache(
+    await getFloorManagerCacheKey(resource),
+    10_000,
+    forceRefresh,
+    load,
+    undefined,
+    true,
+  );
+}
+
 export const floorManagerApi = {
-  async getDashboard(): Promise<FloorManagerDashboard> {
-    const data = requireData(
-      await request<FloorManagerDashboard>("GET", "/dashboard"),
-      "The server did not return the floor manager dashboard.",
-    );
-    if (!data.checkIn || !data.tables || !data.waiters || !data.orders) {
-      throw new Error(
-        getFriendlyErrorMessage(
-          "The server returned an invalid floor manager dashboard.",
-        ),
+  async getDashboard(forceRefresh = false): Promise<FloorManagerDashboard> {
+    return getCachedFloorManagerData("dashboard", forceRefresh, async () => {
+      const data = requireData(
+        await request<FloorManagerDashboard>("GET", "/dashboard"),
+        "The server did not return the floor manager dashboard.",
       );
-    }
-    return data;
+      if (!data.checkIn || !data.tables || !data.waiters || !data.orders) {
+        throw new Error(
+          getFriendlyErrorMessage(
+            "The server returned an invalid floor manager dashboard.",
+          ),
+        );
+      }
+      return data;
+    });
   },
 
-  async getLiveState(): Promise<FloorManagerLiveState> {
-    const data = requireData(
-      await request<FloorManagerLiveState>("GET", "/live-state"),
-      "The server did not return the floor manager live state.",
-    );
-    if (
-      !data.dashboard ||
-      !Array.isArray(data.tables) ||
-      !Array.isArray(data.waiters) ||
-      !Array.isArray(data.sessions) ||
-      !Array.isArray(data.serviceRequests) ||
-      !Array.isArray(data.orders)
-    ) {
-      throw new Error(
-        getFriendlyErrorMessage(
-          "The server returned an invalid floor manager live state.",
-        ),
+  async getLiveState(forceRefresh = false): Promise<FloorManagerLiveState> {
+    return getCachedFloorManagerData("live-state", forceRefresh, async () => {
+      const data = requireData(
+        await request<FloorManagerLiveState>("GET", "/live-state"),
+        "The server did not return the floor manager live state.",
       );
-    }
-    return data;
+      if (
+        !data.dashboard ||
+        !Array.isArray(data.tables) ||
+        !Array.isArray(data.waiters) ||
+        !Array.isArray(data.sessions) ||
+        !Array.isArray(data.serviceRequests) ||
+        !Array.isArray(data.orders)
+      ) {
+        throw new Error(
+          getFriendlyErrorMessage(
+            "The server returned an invalid floor manager live state.",
+          ),
+        );
+      }
+      return data;
+    });
   },
 
-  async getSessions(): Promise<Record<string, unknown>[]> {
-    const data = requireData(
-      await request<Record<string, unknown>[]>("GET", "/sessions"),
-      "The server did not return floor manager sessions.",
-    );
-    if (!Array.isArray(data)) {
-      throw new Error(
-        getFriendlyErrorMessage(
-          "The server returned an invalid floor manager sessions response.",
-        ),
+  async getSessions(forceRefresh = false): Promise<Record<string, unknown>[]> {
+    return getCachedFloorManagerData("sessions", forceRefresh, async () => {
+      const data = requireData(
+        await request<Record<string, unknown>[]>("GET", "/sessions"),
+        "The server did not return floor manager sessions.",
       );
-    }
-    return data;
+      if (!Array.isArray(data)) {
+        throw new Error(
+          getFriendlyErrorMessage(
+            "The server returned an invalid floor manager sessions response.",
+          ),
+        );
+      }
+      return data;
+    });
   },
 
   async getTableDetails(id: string): Promise<FloorManagerTableDetails> {

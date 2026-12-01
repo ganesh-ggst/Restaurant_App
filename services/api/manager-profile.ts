@@ -3,6 +3,10 @@ import { runApiRequest } from "./request-dedupe";
 
 import { authApi } from "./auth";
 import { getFriendlyErrorMessage } from "../../utils/friendly-error";
+import {
+  getAccountCacheScope,
+  getPersistentCache,
+} from "./persistent-cache";
 
 interface ApiEnvelope<T> {
   success: boolean;
@@ -198,6 +202,20 @@ function requireData<T>(data: T | undefined, message: string): T {
 
 const encode = (value: string) => encodeURIComponent(value);
 const sectionPath = (section: string) => `/${encode(section)}`;
+
+async function getManagerNotificationCacheKey(
+  page: number,
+  limit: number,
+  unreadOnly: boolean,
+): Promise<string> {
+  const token = await authApi.getAccessToken();
+  if (!token) {
+    throw new Error(getFriendlyErrorMessage("Your login session is missing."));
+  }
+  const identity = (await authApi.getCacheUserId()) || token;
+  return `customer:${getAccountCacheScope(identity)}:manager-notifications:${page}:${limit}:${unreadOnly}`;
+}
+
 const storefrontSectionSlugs: Record<string, string> = {
   greetings: "greetings",
   searchPlaceholders: "search-placeholders",
@@ -414,22 +432,32 @@ export const managerProfileApi = {
     page = 1,
     limit = 20,
     unreadOnly = false,
+    forceRefresh = false,
   ): Promise<ManagerNotificationPage> {
-    const data = requireData(
-      await request<ManagerNotificationPage>(
-        "GET",
-        `/notifications?unreadOnly=${unreadOnly}&page=${page}&limit=${limit}`,
-      ),
-      "The server did not return manager notifications.",
+    return getPersistentCache(
+      await getManagerNotificationCacheKey(page, limit, unreadOnly),
+      10_000,
+      forceRefresh,
+      async () => {
+        const data = requireData(
+          await request<ManagerNotificationPage>(
+            "GET",
+            `/notifications?unreadOnly=${unreadOnly}&page=${page}&limit=${limit}`,
+          ),
+          "The server did not return manager notifications.",
+        );
+        if (!Array.isArray(data.notifications)) {
+          throw new Error(
+            getFriendlyErrorMessage(
+              "The server returned an invalid notifications response.",
+            ),
+          );
+        }
+        return data;
+      },
+      undefined,
+      true,
     );
-    if (!Array.isArray(data.notifications)) {
-      throw new Error(
-        getFriendlyErrorMessage(
-          "The server returned an invalid notifications response.",
-        ),
-      );
-    }
-    return data;
   },
 
   async markNotificationRead(id: string): Promise<void> {
