@@ -23,7 +23,19 @@ export default function InitialPermissionsScreen() {
     isGuest?: string;
   }>();
   const continueToDestination = useCallback(
-    (nextDestination: AuthDestination) => {
+    (nextDestination?: AuthDestination) => {
+      if (!nextDestination) {
+        router.replace({
+          pathname: "/splash",
+          params: {
+            ...(phone ? { phone } : {}),
+            ...(branchId ? { branchId } : {}),
+            ...(isGuest === "true" ? { isGuest } : {}),
+          },
+        });
+        return;
+      }
+
       router.replace({
         pathname: nextDestination,
         params: {
@@ -67,7 +79,7 @@ export default function InitialPermissionsScreen() {
         .finally(() => {
           if (!isCurrent) return;
           continueToDestination(
-            isAuthDestination(destination) ? destination : "/(auth)/login",
+            isAuthDestination(destination) ? destination : undefined,
           );
         });
     }, 0);
