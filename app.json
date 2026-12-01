@@ -18,7 +18,8 @@
     "android": {
       "softwareKeyboardLayoutMode": "resize",
       "permissions": [
-        "android.permission.CALL_PHONE"
+        "android.permission.CALL_PHONE",
+        "android.permission.POST_NOTIFICATIONS"
       ],
       "icon": "./assets/images/android-apk-icon.png",
       "adaptiveIcon": {
@@ -40,6 +41,8 @@
         "expo-build-properties",
         {
           "android": {
+            "compileSdkVersion": 37,
+            "targetSdkVersion": 36,
             "enableMinifyInReleaseBuilds": true,
             "enableShrinkResourcesInReleaseBuilds": false,
             "usesCleartextTraffic": true
@@ -69,9 +72,12 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#f4fbf6",
+          "image": "./assets/images/splash-icon.png",
+          "imageWidth": 200,
+          "resizeMode": "contain",
+          "backgroundColor": "#1A3B1D",
           "dark": {
-            "backgroundColor": "#101e17"
+            "backgroundColor": "#1A3B1D"
           }
         }
       ],

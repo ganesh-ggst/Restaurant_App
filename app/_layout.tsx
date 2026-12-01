@@ -104,7 +104,6 @@ export default function RootLayout() {
       } finally {
         if (isActive) {
           setThemeRestored(true);
-          await SplashScreen.hideAsync();
         }
       }
     };
@@ -115,6 +114,14 @@ export default function RootLayout() {
       isActive = false;
     };
   }, [setColorScheme]);
+
+  useEffect(() => {
+    if (!themeRestored) return;
+
+    void SplashScreen.hideAsync().catch((error: unknown) => {
+      console.error("Unable to hide the native splash screen.", error);
+    });
+  }, [themeRestored]);
 
   if (!themeRestored) return null;
 
