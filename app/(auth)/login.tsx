@@ -2,7 +2,7 @@ import { useEvent } from "expo";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { VideoView, useVideoPlayer } from "expo-video";
-import { X } from "lucide-react-native";
+import { ChevronRight, Phone, X } from "lucide-react-native";
 import {
   useCallback,
   useEffect,
@@ -87,10 +87,11 @@ export default function LoginScreen() {
   const { height: windowHeight, width: windowWidth } = useWindowDimensions();
 
   const [phone, setPhone] = useState("");
-  const [lastLoginPhone, setLastLoginPhone] = useState("");
+  const [savedLoginPhones, setSavedLoginPhones] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>("");
   const [termsVisible, setTermsVisible] = useState(false);
+  const [savedNumbersVisible, setSavedNumbersVisible] = useState(false);
   const [keyboardVisible, setKeyboardVisible] = useState(false);
   const [loginMediaResult, setLoginMediaResult] = useState<{
     branchId?: string;
@@ -104,7 +105,6 @@ export default function LoginScreen() {
 
   const inputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
   const otpRequestVersion = useRef(0);
-  const lastLoginPhoneRef = useRef("");
   const imageWidth = Math.max(0, windowWidth - 40);
   const heroHeight = keyboardVisible
     ? Math.max(88, Math.min(156, windowHeight * 0.16, imageWidth / 1.7))
@@ -129,40 +129,57 @@ export default function LoginScreen() {
   const formatPhoneNumber = (value: string) =>
     `+91 ${value.slice(0, 5)} ${value.slice(5)}`;
 
+  const closeSavedNumbers = () => {
+    setSavedNumbersVisible(false);
+    requestAnimationFrame(() => inputRef.current?.focus());
+  };
+
+  const openSavedNumbers = () => {
+    if (phone || savedLoginPhones.length === 0) return;
+    inputRef.current?.blur();
+    Keyboard.dismiss();
+    setSavedNumbersVisible(true);
+  };
+
   useFocusEffect(
     useCallback(() => {
       otpRequestVersion.current += 1;
-      setPhone((current) => current || lastLoginPhoneRef.current);
       setError("");
+      let isCurrent = true;
 
-      const timer = setTimeout(() => {
-        inputRef.current?.focus();
-      }, 350);
-      return () => clearTimeout(timer);
+      void api
+        .getSavedLoginPhones()
+        .then((storedPhones) => {
+          if (!isCurrent) return;
+
+          const validPhones = [
+            ...new Set(
+              storedPhones
+                .map(applyPhoneNumber)
+                .filter((storedPhone) => /^[6-9]\d{9}$/.test(storedPhone)),
+            ),
+          ];
+          setSavedLoginPhones(validPhones);
+
+          if (validPhones.length > 0) {
+            inputRef.current?.blur();
+            Keyboard.dismiss();
+            setSavedNumbersVisible(true);
+          } else {
+            setSavedNumbersVisible(false);
+            inputRef.current?.focus();
+          }
+        })
+        .catch((storageError: unknown) => {
+          if (!isCurrent) return;
+          console.error("Unable to load saved login numbers.", storageError);
+        });
+
+      return () => {
+        isCurrent = false;
+      };
     }, []),
   );
-
-  useEffect(() => {
-    let isCurrent = true;
-    void api
-      .getLastLoginPhone()
-      .then((storedPhone) => {
-        if (!isCurrent || !storedPhone) return;
-        const normalizedPhone = applyPhoneNumber(storedPhone);
-        if (!/^[6-9]\d{9}$/.test(normalizedPhone)) return;
-
-        lastLoginPhoneRef.current = normalizedPhone;
-        setLastLoginPhone(normalizedPhone);
-        setPhone((current) => current || normalizedPhone);
-      })
-      .catch((storageError: unknown) => {
-        console.error("Unable to load the previous login number.", storageError);
-      });
-
-    return () => {
-      isCurrent = false;
-    };
-  }, []);
 
   useEffect(() => {
     const showEvent =
@@ -433,6 +450,116 @@ export default function LoginScreen() {
         </View>
       </Modal>
 
+      <Modal
+        visible={savedNumbersVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={closeSavedNumbers}
+      >
+        <View
+          className="flex-1 items-center justify-center px-5"
+          pointerEvents="box-none"
+        >
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss saved numbers"
+            onPress={closeSavedNumbers}
+            style={[
+              StyleSheet.absoluteFill,
+              { backgroundColor: "rgba(8, 24, 16, 0.62)" },
+            ]}
+          />
+          <View
+            className="w-full overflow-hidden rounded-[28px] border"
+            style={{
+              maxHeight: "70%",
+              backgroundColor: theme.card,
+              borderColor: theme.border,
+              elevation: 16,
+              shadowColor: "#000",
+              shadowOffset: { width: 0, height: 12 },
+              shadowOpacity: 0.2,
+              shadowRadius: 24,
+            }}
+          >
+            <View
+              className="flex-row items-center px-5 py-5"
+              style={{ backgroundColor: theme.primary }}
+            >
+              <View
+                className="mr-3 h-12 w-12 items-center justify-center rounded-2xl"
+                style={{ backgroundColor: "rgba(255,255,255,0.18)" }}
+              >
+                <Phone size={23} color={theme.primaryForeground} />
+              </View>
+              <View className="flex-1">
+                <Text
+                  className="text-lg font-bold"
+                  style={{ color: theme.primaryForeground }}
+                >
+                  Welcome back
+                </Text>
+                <Text
+                  className="mt-0.5 text-xs"
+                  style={{ color: theme.primaryForeground, opacity: 0.85 }}
+                >
+                  Choose a number to continue
+                </Text>
+              </View>
+            </View>
+
+            <ScrollView
+              className="px-4"
+              contentContainerStyle={{ gap: 10, paddingVertical: 16 }}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+            >
+              {savedLoginPhones.map((savedPhone) => (
+                <Pressable
+                  key={savedPhone}
+                  onPress={() => {
+                    otpRequestVersion.current += 1;
+                    setPhone(savedPhone);
+                    setError("");
+                    setSavedNumbersVisible(false);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Use ${formatPhoneNumber(savedPhone)}`}
+                  className="flex-row items-center rounded-2xl border px-4 py-3.5"
+                  style={({ pressed }) => ({
+                    backgroundColor: pressed ? theme.bg : theme.card,
+                    borderColor: theme.border,
+                    opacity: pressed ? 0.82 : 1,
+                  })}
+                >
+                  <View
+                    className="mr-3 h-10 w-10 items-center justify-center rounded-full"
+                    style={{ backgroundColor: theme.bg }}
+                  >
+                    <Phone size={18} color={theme.primary} />
+                  </View>
+                  <View className="flex-1">
+                    <Text
+                      className="text-base font-bold"
+                      style={{ color: theme.text }}
+                    >
+                      {formatPhoneNumber(savedPhone)}
+                    </Text>
+                    <Text
+                      className="mt-0.5 text-[11px]"
+                      style={{ color: theme.muted }}
+                    >
+                      Saved on this device
+                    </Text>
+                  </View>
+                  <ChevronRight size={20} color={theme.muted} />
+                </Pressable>
+              ))}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
       <KeyboardAvoidingView
         className="flex-1"
         behavior={Platform.OS === "ios" ? "padding" : undefined}
@@ -533,6 +660,7 @@ export default function LoginScreen() {
                   textContentType="telephoneNumber"
                   maxLength={15}
                   editable
+                  onPressIn={openSavedNumbers}
                   prefix={
                     <View
                       className="flex-row items-center border-r pr-3 mr-1"
@@ -548,26 +676,6 @@ export default function LoginScreen() {
                     </View>
                   }
                 />
-
-                {lastLoginPhone ? (
-                  <Pressable
-                    onPress={() => {
-                      setPhone(lastLoginPhone);
-                      setError("");
-                      inputRef.current?.focus();
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Use last login number ${formatPhoneNumber(lastLoginPhone)}`}
-                    className="mb-2 self-start px-1 py-1"
-                  >
-                    <Text
-                      className="text-xs font-semibold"
-                      style={{ color: theme.primary }}
-                    >
-                      Last used: {formatPhoneNumber(lastLoginPhone)} · Use this number
-                    </Text>
-                  </Pressable>
-                ) : null}
 
                 <Button
                   title="Continue"

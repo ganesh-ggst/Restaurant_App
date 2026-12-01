@@ -51,6 +51,7 @@ const SIGNUP_TOKEN_KEY = "restaurant.signupToken";
 const ACCESS_TOKEN_KEY = "restaurant.accessToken";
 const CACHE_USER_ID_KEY = "restaurant.cacheUserId";
 const LAST_LOGIN_PHONE_KEY = "restaurant.lastLoginPhone";
+const LOGIN_PHONES_KEY = "restaurant.loginPhones";
 const authSessionListeners = new Set<() => void>();
 const invalidAuthSessionListeners = new Set<() => void>();
 
@@ -98,11 +99,53 @@ function normalizePhone(phone: string): string {
   return nationalNumber;
 }
 
+async function getSavedLoginPhones(): Promise<string[]> {
+  const storedPhones = await getStoredToken(LOGIN_PHONES_KEY);
+  if (storedPhones) {
+    try {
+      const parsedPhones: unknown = JSON.parse(storedPhones);
+      if (!Array.isArray(parsedPhones)) {
+        throw new Error("Saved login numbers are not a list.");
+      }
+
+      const normalizedPhones = parsedPhones.flatMap((phone: unknown) => {
+        if (typeof phone !== "string") return [];
+        try {
+          return [normalizePhone(phone)];
+        } catch {
+          return [];
+        }
+      });
+      return [...new Set(normalizedPhones)];
+    } catch (error) {
+      console.warn("Unable to read saved login numbers on this device.", error);
+    }
+  }
+
+  const legacyPhone = await getStoredToken(LAST_LOGIN_PHONE_KEY);
+  if (!legacyPhone) return [];
+
+  try {
+    return [normalizePhone(legacyPhone)];
+  } catch (error) {
+    console.warn("Unable to read the previous login number on this device.", error);
+    return [];
+  }
+}
+
 async function saveLastLoginPhone(phone: string): Promise<void> {
   try {
-    await setStoredToken(LAST_LOGIN_PHONE_KEY, normalizePhone(phone));
+    const normalizedPhone = normalizePhone(phone);
+    const savedPhones = await getSavedLoginPhones();
+    const updatedPhones = [
+      normalizedPhone,
+      ...savedPhones.filter((savedPhone) => savedPhone !== normalizedPhone),
+    ];
+
+    await setStoredToken(LOGIN_PHONES_KEY, JSON.stringify(updatedPhones));
+    await setStoredToken(LAST_LOGIN_PHONE_KEY, normalizedPhone);
   } catch (error) {
-    console.warn("Unable to save the previous login number on this device.", error);
+    console.warn("Unable to save login numbers on this device.", error);
   }
 }
 
@@ -346,7 +389,11 @@ export const authApi = {
   },
 
   async getLastLoginPhone(): Promise<string | null> {
-    return getStoredToken(LAST_LOGIN_PHONE_KEY);
+    return (await getSavedLoginPhones())[0] ?? null;
+  },
+
+  async getSavedLoginPhones(): Promise<string[]> {
+    return getSavedLoginPhones();
   },
 
   async rememberCacheUserId(userId: string): Promise<void> {

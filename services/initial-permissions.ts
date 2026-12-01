@@ -12,7 +12,7 @@ import {
   isExpoGo,
 } from "./speech-recognition";
 
-const FLOW_COMPLETE_KEY = "restaurant.initialPermissions.allPermissionsV4";
+const FLOW_COMPLETE_KEY = "restaurant.initialPermissions.allPermissionsV5";
 
 export interface InitialPermissionResult {
   label: string;
@@ -58,6 +58,10 @@ export async function requestInitialPermissions(): Promise<
     }
   };
 
+  await collect("Notifications", async () =>
+    requestPushNotificationsPermission(),
+  );
+
   await collect("Camera", async () =>
     permissionResult("Camera", await ImagePicker.requestCameraPermissionsAsync()),
   );
@@ -86,10 +90,6 @@ export async function requestInitialPermissions(): Promise<
       await speechRecognition.ExpoSpeechRecognitionModule.requestMicrophonePermissionsAsync(),
     );
   });
-
-  await collect("Notifications", async () =>
-    requestPushNotificationsPermission(),
-  );
 
   await collect("Phone", async () => {
     if (Platform.OS !== "android" || Constants.expoGoConfig || isExpoGo()) {

@@ -29,6 +29,7 @@ interface InputProps {
   prefix?: React.ReactNode;
   maxLength?: number;
   autoFocus?: boolean;
+  onPressIn?: TextInputProps["onPressIn"];
 }
 
 export const Input = forwardRef<ComponentRef<typeof TextInput>, InputProps>(
@@ -49,6 +50,7 @@ export const Input = forwardRef<ComponentRef<typeof TextInput>, InputProps>(
       prefix,
       maxLength,
       autoFocus = false,
+      onPressIn,
     },
     ref,
   ) => {
@@ -84,6 +86,7 @@ export const Input = forwardRef<ComponentRef<typeof TextInput>, InputProps>(
             editable={editable}
             maxLength={maxLength}
             autoFocus={autoFocus}
+            onPressIn={onPressIn}
             style={{
               color: theme.text,
               flex: 1,
