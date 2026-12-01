@@ -132,11 +132,16 @@ project has R8 enabled.
 
 # Push notifications
 
-The first-run permission flow asks only for notification permission. After a
-user signs in, the app registers its persisted installation ID and Expo push
-token with `POST /api/notifications/devices/register`. The push registration
-response and offer preference are cached on the device. Offer notifications
-can be enabled or disabled from Profile > Notifications; signing out calls
+On first launch, the app requests camera, foreground location, microphone,
+notifications, Android phone-call access, and photos/videos access in sequence.
+Android and iOS control these system prompts; users can deny access, and the
+app cannot grant it on their behalf. Expo Go cannot provide full media-library
+access, so test the photos/videos prompt in an installed build. After a user
+signs in, the app registers its persisted
+installation ID and Expo push token with
+`POST /api/notifications/devices/register`. The push registration response and
+offer preference are cached on the device. Offer notifications can be enabled
+or disabled from Profile > Notifications; signing out calls
 `DELETE /api/notifications/devices/:deviceId`.
 
 Remote push delivery requires an installed development or release build; Expo

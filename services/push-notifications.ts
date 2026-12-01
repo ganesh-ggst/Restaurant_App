@@ -16,7 +16,6 @@ const DEVICE_ID_KEY = "restaurant.pushNotifications.deviceId";
 const EXPO_PUSH_TOKEN_KEY = "restaurant.pushNotifications.expoPushToken";
 const OFFERS_ENABLED_KEY = "restaurant.pushNotifications.offersEnabled";
 const REGISTRATION_KEY = "restaurant.pushNotifications.registration";
-const PERMISSION_ATTEMPTED_KEY = "restaurant.pushNotifications.permissionAttempted";
 
 let registrationRequest: Promise<PushDeviceRegistration | null> | null = null;
 
@@ -82,16 +81,10 @@ export async function requestPushNotificationsPermission(): Promise<PushPermissi
 
   let permission = await Notifications.getPermissionsAsync();
   if (!permission.granted) {
-    const alreadyAttempted =
-      (await SecureStore.getItemAsync(PERMISSION_ATTEMPTED_KEY)) === "true";
-    if (alreadyAttempted) return { label, status: "denied" };
-
-    await SecureStore.setItemAsync(PERMISSION_ATTEMPTED_KEY, "true");
     permission = await Notifications.requestPermissionsAsync();
   }
 
   if (!permission.granted) return { label, status: "denied" };
-  await getExpoPushToken();
   return { label, status: "granted" };
 }
 

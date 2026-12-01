@@ -98,11 +98,31 @@ export default function AuthSplashScreen() {
   const [mediaLoading, setMediaLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
 
+  const showInitialPermissions = useCallback(
+    (nextDestination?: AuthDestination) => {
+      router.replace({
+        pathname: "/permissions",
+        params: {
+          ...(nextDestination ? { destination: nextDestination } : {}),
+          ...(phone ? { phone } : {}),
+          ...(branchId ? { branchId } : {}),
+          ...(isGuest ? { isGuest: "true" } : {}),
+        },
+      });
+    },
+    [branchId, isGuest, phone, router],
+  );
+
   const restoreSession = useCallback(async () => {
     setSessionLoading(true);
     setSessionError("");
 
     try {
+      if (!(await hasCompletedInitialPermissions())) {
+        showInitialPermissions();
+        return;
+      }
+
       const accessToken = await authApi.getAccessToken();
       if (!accessToken) {
         setDestination("/(home)/(tabs)");
@@ -149,7 +169,7 @@ export default function AuthSplashScreen() {
     } finally {
       setSessionLoading(false);
     }
-  }, [routeBranchId]);
+  }, [routeBranchId, showInitialPermissions]);
 
   useEffect(() => {
     if (!isAuthDestination(routeDestination)) {
@@ -210,6 +230,16 @@ export default function AuthSplashScreen() {
     let isCurrent = true;
 
     const loadSplashVideo = async () => {
+      if (!(await hasCompletedInitialPermissions())) {
+        if (isCurrent) {
+          hasNavigated.current = true;
+          showInitialPermissions(
+            isAuthDestination(routeDestination) ? routeDestination : undefined,
+          );
+        }
+        return;
+      }
+
       setMediaLoading(true);
       setErrorMessage("");
       const applySplashMedia = (
@@ -249,7 +279,14 @@ export default function AuthSplashScreen() {
     return () => {
       isCurrent = false;
     };
-  }, [branchId, destination, sessionError, sessionLoading]);
+  }, [
+    branchId,
+    destination,
+    routeDestination,
+    sessionError,
+    sessionLoading,
+    showInitialPermissions,
+  ]);
 
   const displayedError = sessionError || errorMessage;
   const loading = sessionLoading || mediaLoading;

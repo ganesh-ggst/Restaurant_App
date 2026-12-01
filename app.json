@@ -53,7 +53,8 @@
           "photosPermission": "Allow Restaurant_App to access photos.",
           "savePhotosPermission": "Allow Restaurant_App to save table QR codes.",
           "granularPermissions": [
-            "photo"
+            "photo",
+            "video"
           ]
         }
       ],
