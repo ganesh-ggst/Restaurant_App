@@ -8,6 +8,7 @@ import {
   ActivityIndicator,
   Pressable,
   ScrollView,
+  Switch,
   Text,
   View,
 } from "react-native";
@@ -26,6 +27,11 @@ import type {
   CustomerNotification,
   NotificationPage,
 } from "../../../../services/api/profile";
+import { authApi } from "../../../../services/api/auth";
+import {
+  getPushNotificationSettings,
+  setPushOffersEnabled,
+} from "../../../../services/push-notifications";
 
 function notificationId(notification: CustomerNotification): string | undefined {
   return notification._id || notification.id;
@@ -44,6 +50,8 @@ export default function NotificationsScreen() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState("");
   const [updating, setUpdating] = useState(false);
+  const [offersEnabled, setOffersEnabled] = useState(false);
+  const [offersLoading, setOffersLoading] = useState(true);
   const hasLoadedNotifications = useRef(false);
 
   const loadNotifications = useCallback(async (forceRefresh = false) => {
@@ -76,12 +84,53 @@ export default function NotificationsScreen() {
   useFocusEffect(
     useCallback(() => {
       void loadNotifications();
+      let isCurrent = true;
+      void getPushNotificationSettings()
+        .then((settings) => {
+          if (isCurrent) setOffersEnabled(settings.offersEnabled);
+        })
+        .catch((settingsError: unknown) => {
+          if (isCurrent) {
+            setError(
+              settingsError instanceof Error
+                ? settingsError.message
+                : "Unable to load your push notification settings.",
+            );
+          }
+        })
+        .finally(() => {
+          if (isCurrent) setOffersLoading(false);
+        });
       const subscription = AppState.addEventListener("change", (nextState) => {
         if (nextState === "active") void loadNotifications();
       });
-      return () => subscription.remove();
+      return () => {
+        isCurrent = false;
+        subscription.remove();
+      };
     }, [loadNotifications]),
   );
+
+  const updateOffersPreference = async (enabled: boolean) => {
+    setUpdating(true);
+    setError("");
+    try {
+      const accessToken = await authApi.getAccessToken();
+      if (!accessToken) {
+        throw new Error("Sign in to update your notification preferences.");
+      }
+      const registration = await setPushOffersEnabled(accessToken, enabled);
+      setOffersEnabled(registration.offersEnabled);
+    } catch (preferenceError) {
+      setError(
+        preferenceError instanceof Error
+          ? preferenceError.message
+          : "Unable to update your offer notification preference.",
+      );
+    } finally {
+      setUpdating(false);
+    }
+  };
 
   const markAllAsRead = async () => {
     setUpdating(true);
@@ -266,6 +315,32 @@ export default function NotificationsScreen() {
         }}
       >
         <ProfileError message={error} />
+        <View
+          className="mb-5 flex-row items-center rounded-2xl border p-4"
+          style={{ backgroundColor: theme.card, borderColor: theme.border }}
+        >
+          <View
+            className="mr-3 h-10 w-10 items-center justify-center rounded-full"
+            style={{ backgroundColor: theme.secondaryBg }}
+          >
+            <Bell size={20} color={theme.primary} />
+          </View>
+          <View className="flex-1 pr-3">
+            <Text className="font-bold" style={{ color: theme.text }}>
+              Offers and promotions
+            </Text>
+            <Text className="mt-1 text-xs" style={{ color: theme.muted }}>
+              Get updates about special offers on this device.
+            </Text>
+          </View>
+          <Switch
+            value={offersEnabled}
+            onValueChange={(enabled) => void updateOffersPreference(enabled)}
+            disabled={updating || offersLoading}
+            trackColor={{ false: theme.border, true: theme.primary }}
+            accessibilityLabel="Offers and promotions notifications"
+          />
+        </View>
         {page && page.unreadCount > 0 ? (
           <Pressable
             onPress={() => void markAllAsRead()}
