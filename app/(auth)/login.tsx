@@ -87,6 +87,7 @@ export default function LoginScreen() {
   const { height: windowHeight, width: windowWidth } = useWindowDimensions();
 
   const [phone, setPhone] = useState("");
+  const [lastLoginPhone, setLastLoginPhone] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>("");
   const [termsVisible, setTermsVisible] = useState(false);
@@ -103,6 +104,7 @@ export default function LoginScreen() {
 
   const inputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
   const otpRequestVersion = useRef(0);
+  const lastLoginPhoneRef = useRef("");
   const imageWidth = Math.max(0, windowWidth - 40);
   const heroHeight = keyboardVisible
     ? Math.max(88, Math.min(156, windowHeight * 0.16, imageWidth / 1.7))
@@ -113,10 +115,24 @@ export default function LoginScreen() {
     return regex.test(num);
   };
 
+  const applyPhoneNumber = (value: string) => {
+    let digits = value.replace(/\D/g, "");
+    if (digits.length === 12 && digits.startsWith("91")) {
+      digits = digits.slice(2);
+    } else if (digits.length === 11 && digits.startsWith("0")) {
+      digits = digits.slice(1);
+    }
+
+    return digits.slice(0, 10);
+  };
+
+  const formatPhoneNumber = (value: string) =>
+    `+91 ${value.slice(0, 5)} ${value.slice(5)}`;
+
   useFocusEffect(
     useCallback(() => {
       otpRequestVersion.current += 1;
-      setPhone("");
+      setPhone((current) => current || lastLoginPhoneRef.current);
       setError("");
 
       const timer = setTimeout(() => {
@@ -125,6 +141,28 @@ export default function LoginScreen() {
       return () => clearTimeout(timer);
     }, []),
   );
+
+  useEffect(() => {
+    let isCurrent = true;
+    void api
+      .getLastLoginPhone()
+      .then((storedPhone) => {
+        if (!isCurrent || !storedPhone) return;
+        const normalizedPhone = applyPhoneNumber(storedPhone);
+        if (!/^[6-9]\d{9}$/.test(normalizedPhone)) return;
+
+        lastLoginPhoneRef.current = normalizedPhone;
+        setLastLoginPhone(normalizedPhone);
+        setPhone((current) => current || normalizedPhone);
+      })
+      .catch((storageError: unknown) => {
+        console.error("Unable to load the previous login number.", storageError);
+      });
+
+    return () => {
+      isCurrent = false;
+    };
+  }, []);
 
   useEffect(() => {
     const showEvent =
@@ -485,13 +523,15 @@ export default function LoginScreen() {
                   placeholder="Enter mobile number"
                   value={phone}
                   onChangeText={(text) => {
-                    const numericText = text.replace(/[^0-9]/g, "");
+                    const numericText = applyPhoneNumber(text);
                     otpRequestVersion.current += 1;
                     setPhone(numericText);
                     setError("");
                   }}
-                  keyboardType={"number-pad" as any}
-                  maxLength={10}
+                  keyboardType="number-pad"
+                  autoComplete="tel"
+                  textContentType="telephoneNumber"
+                  maxLength={15}
                   editable
                   prefix={
                     <View
@@ -508,6 +548,26 @@ export default function LoginScreen() {
                     </View>
                   }
                 />
+
+                {lastLoginPhone ? (
+                  <Pressable
+                    onPress={() => {
+                      setPhone(lastLoginPhone);
+                      setError("");
+                      inputRef.current?.focus();
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Use last login number ${formatPhoneNumber(lastLoginPhone)}`}
+                    className="mb-2 self-start px-1 py-1"
+                  >
+                    <Text
+                      className="text-xs font-semibold"
+                      style={{ color: theme.primary }}
+                    >
+                      Last used: {formatPhoneNumber(lastLoginPhone)} · Use this number
+                    </Text>
+                  </Pressable>
+                ) : null}
 
                 <Button
                   title="Continue"
