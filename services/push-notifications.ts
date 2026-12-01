@@ -11,6 +11,7 @@ import {
   updatePushDeviceOffers,
   type PushDeviceRegistration,
 } from "./api/push-notifications";
+import { isExpoGo } from "./speech-recognition";
 
 const DEVICE_ID_KEY = "restaurant.pushNotifications.deviceId";
 const EXPO_PUSH_TOKEN_KEY = "restaurant.pushNotifications.expoPushToken";
@@ -18,6 +19,8 @@ const OFFERS_ENABLED_KEY = "restaurant.pushNotifications.offersEnabled";
 const REGISTRATION_KEY = "restaurant.pushNotifications.registration";
 
 let registrationRequest: Promise<PushDeviceRegistration | null> | null = null;
+let welcomeNotificationRequest: Promise<void> | null = null;
+let welcomeNotificationShown = false;
 
 export interface PushNotificationSettings {
   offersEnabled: boolean;
@@ -30,8 +33,8 @@ export interface PushPermissionResult {
   error?: string;
 }
 
-function isPushSupported(): boolean {
-  return Platform.OS !== "web" && !Constants.expoGoConfig;
+export function isPushNotificationsSupported(): boolean {
+  return Platform.OS !== "web" && !isExpoGo();
 }
 
 function createDeviceId(): string {
@@ -70,7 +73,7 @@ async function getExpoPushToken(): Promise<string> {
 export async function requestPushNotificationsPermission(): Promise<PushPermissionResult> {
   const label = "Notifications";
   if (Platform.OS === "web") return { label, status: "notRequired" };
-  if (Constants.expoGoConfig) return { label, status: "notRequired" };
+  if (isExpoGo()) return { label, status: "notRequired" };
 
   if (Platform.OS === "android") {
     await Notifications.setNotificationChannelAsync("default", {
@@ -88,10 +91,36 @@ export async function requestPushNotificationsPermission(): Promise<PushPermissi
   return { label, status: "granted" };
 }
 
+export async function showWelcomeNotification(): Promise<void> {
+  if (!isPushNotificationsSupported() || welcomeNotificationShown) return;
+  if (welcomeNotificationRequest) return welcomeNotificationRequest;
+
+  welcomeNotificationRequest = (async () => {
+    const permission = await Notifications.getPermissionsAsync();
+    if (!permission.granted) return;
+
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title: "Welcome back to Green Spice!",
+        body: "Discover today's offers and stay up to date with your orders.",
+        data: { type: "welcome" },
+      },
+      trigger: null,
+    });
+    welcomeNotificationShown = true;
+  })();
+
+  try {
+    await welcomeNotificationRequest;
+  } finally {
+    welcomeNotificationRequest = null;
+  }
+}
+
 export async function registerPushDeviceForUser(
   accessToken: string,
 ): Promise<PushDeviceRegistration | null> {
-  if (!isPushSupported()) return null;
+  if (!isPushNotificationsSupported()) return null;
   if (registrationRequest) return registrationRequest;
 
   registrationRequest = (async () => {
@@ -147,7 +176,7 @@ export async function setPushOffersEnabled(
   accessToken: string,
   offersEnabled: boolean,
 ): Promise<PushDeviceRegistration> {
-  if (!isPushSupported()) {
+  if (!isPushNotificationsSupported()) {
     throw new Error("Offer push preferences require an installed app build.");
   }
 

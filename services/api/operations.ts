@@ -3,6 +3,10 @@ import { runApiRequest } from "./request-dedupe";
 
 import { authApi } from "./auth";
 import { getFriendlyErrorMessage } from "../../utils/friendly-error";
+import {
+  getAccountCacheScope,
+  getPersistentCache,
+} from "./persistent-cache";
 
 interface ApiEnvelope<T> {
   success: boolean;
@@ -297,31 +301,64 @@ function requireArray<T>(data: T[] | undefined, message: string): T[] {
 
 const encode = (value: string) => encodeURIComponent(value);
 
+async function getOperationsCacheKey(resource: string): Promise<string> {
+  const token = await authApi.getAccessToken();
+  if (!token) {
+    throw new Error(getFriendlyErrorMessage("Your login session is missing."));
+  }
+  const identity = (await authApi.getCacheUserId()) || token;
+  return `customer:${getAccountCacheScope(identity)}:operations:${resource}`;
+}
+
+async function getCachedOperationsData<T>(
+  resource: string,
+  forceRefresh: boolean,
+  load: () => Promise<T>,
+): Promise<T> {
+  return getPersistentCache(
+    await getOperationsCacheKey(resource),
+    15_000,
+    forceRefresh,
+    load,
+    undefined,
+    true,
+  );
+}
+
 export const operationsApi = {
-  async getDashboard(branchId?: string | null): Promise<OperationsDashboard> {
+  async getDashboard(
+    branchId?: string | null,
+    forceRefresh = false,
+  ): Promise<OperationsDashboard> {
     const branchQuery = branchId
       ? `?branchId=${encode(branchId)}`
       : "";
-    const dashboard = requireData(
-      await request<OperationsDashboard>("GET", `/dashboard${branchQuery}`),
-      "The server did not return the operations dashboard.",
-    );
-    const isCheckedIn =
-      typeof dashboard.checkIn?.isCheckedIn === "boolean"
-        ? dashboard.checkIn.isCheckedIn
-        : typeof dashboard.checkIn?.isCheckIn === "boolean"
-          ? dashboard.checkIn.isCheckIn
-          : typeof dashboard.isCheckedIn === "boolean"
-            ? dashboard.isCheckedIn
-            : dashboard.isCheckIn;
+    return getCachedOperationsData(
+      `dashboard:${branchId || "assigned"}`,
+      forceRefresh,
+      async () => {
+        const dashboard = requireData(
+          await request<OperationsDashboard>("GET", `/dashboard${branchQuery}`),
+          "The server did not return the operations dashboard.",
+        );
+        const isCheckedIn =
+          typeof dashboard.checkIn?.isCheckedIn === "boolean"
+            ? dashboard.checkIn.isCheckedIn
+            : typeof dashboard.checkIn?.isCheckIn === "boolean"
+              ? dashboard.checkIn.isCheckIn
+              : typeof dashboard.isCheckedIn === "boolean"
+                ? dashboard.isCheckedIn
+                : dashboard.isCheckIn;
 
-    return {
-      ...dashboard,
-      checkIn: {
-        ...dashboard.checkIn,
-        ...(typeof isCheckedIn === "boolean" ? { isCheckedIn } : {}),
+        return {
+          ...dashboard,
+          checkIn: {
+            ...dashboard.checkIn,
+            ...(typeof isCheckedIn === "boolean" ? { isCheckedIn } : {}),
+          },
+        };
       },
-    };
+    );
   },
 
   async getManagers(): Promise<OperationsManagerAssignment[]> {
@@ -350,14 +387,16 @@ export const operationsApi = {
     );
   },
 
-  async getManagerOffers(): Promise<OperationsOffer[]> {
-    const response = await request<ManagerOffersResponse>(
-      "GET",
-      "/manager?status=all",
-      undefined,
-      "offers",
-    );
-    return requireArray(response?.offers, "The server did not return offers.");
+  async getManagerOffers(forceRefresh = false): Promise<OperationsOffer[]> {
+    return getCachedOperationsData("manager-offers", forceRefresh, async () => {
+      const response = await request<ManagerOffersResponse>(
+        "GET",
+        "/manager?status=all",
+        undefined,
+        "offers",
+      );
+      return requireArray(response?.offers, "The server did not return offers.");
+    });
   },
 
   async createOffer(body: OperationsOfferWriteBody): Promise<void> {
@@ -629,17 +668,26 @@ export const operationsApi = {
     await request("DELETE", `/cross-sells/${encode(id)}`);
   },
 
-  async getInventoryCandidates(): Promise<OperationsMenuItem[]> {
-    return requireArray(
-      await request<OperationsMenuItem[]>("GET", "/inventory/candidates"),
-      "The server did not return inventory candidates.",
+  async getInventoryCandidates(
+    forceRefresh = false,
+  ): Promise<OperationsMenuItem[]> {
+    return getCachedOperationsData(
+      "inventory-candidates",
+      forceRefresh,
+      async () =>
+        requireArray(
+          await request<OperationsMenuItem[]>("GET", "/inventory/candidates"),
+          "The server did not return inventory candidates.",
+        ),
     );
   },
 
-  async getInventory(): Promise<OperationsMenuItem[]> {
-    return requireArray(
-      await request<OperationsMenuItem[]>("GET", "/inventory"),
-      "The server did not return quick inventory.",
+  async getInventory(forceRefresh = false): Promise<OperationsMenuItem[]> {
+    return getCachedOperationsData("inventory", forceRefresh, async () =>
+      requireArray(
+        await request<OperationsMenuItem[]>("GET", "/inventory"),
+        "The server did not return quick inventory.",
+      ),
     );
   },
 
@@ -651,15 +699,17 @@ export const operationsApi = {
     await request("DELETE", `/inventory/${encode(id)}`);
   },
 
-  async getAllOrders(): Promise<OperationsOrder[]> {
-    const response = await request<
-      OperationsOrder[] | { orders: OperationsOrder[] }
-    >("GET", "/orders?status=all", undefined, "operations");
-    const orders = Array.isArray(response) ? response : response?.orders;
-    return requireArray(
-      orders,
-      "The server did not return a valid orders list.",
-    );
+  async getAllOrders(forceRefresh = false): Promise<OperationsOrder[]> {
+    return getCachedOperationsData("orders", forceRefresh, async () => {
+      const response = await request<
+        OperationsOrder[] | { orders: OperationsOrder[] }
+      >("GET", "/orders?status=all", undefined, "operations");
+      const orders = Array.isArray(response) ? response : response?.orders;
+      return requireArray(
+        orders,
+        "The server did not return a valid orders list.",
+      );
+    });
   },
 
   async setManagerCheckInStatus(

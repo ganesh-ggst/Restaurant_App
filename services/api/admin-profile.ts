@@ -4,6 +4,10 @@ import * as FileSystem from "expo-file-system/legacy";
 
 import { authApi } from "./auth";
 import { getFriendlyErrorMessage } from "../../utils/friendly-error";
+import {
+  getAccountCacheScope,
+  getPersistentCache,
+} from "./persistent-cache";
 
 interface ApiEnvelope<T> {
   success: boolean;
@@ -403,6 +407,15 @@ let localAdminAvatar: { adminId: string; uri: string } | null = null;
 let cacheAccessToken: string | null = null;
 const cache = new Map<string, unknown>();
 const requestsInFlight = new Map<string, Promise<unknown>>();
+
+async function getAdminPersistentCacheKey(resource: string): Promise<string> {
+  const token = await authApi.getAccessToken();
+  if (!token) {
+    throw new Error(getFriendlyErrorMessage("Your login session is missing."));
+  }
+  const identity = (await authApi.getCacheUserId()) || token;
+  return `customer:${getAccountCacheScope(identity)}:admin:${resource}`;
+}
 
 async function readCached<T>(
   key: string,
@@ -1263,29 +1276,38 @@ export const adminNotificationsApi = {
   ): Promise<AdminNotificationPage> {
     const cacheKey = `admin-notifications:${page}:${limit}`;
     if (forceRefresh) invalidate(cacheKey);
-    const data = requireData(
-      await readCached(cacheKey, () =>
-        request<AdminNotificationPage>(
-          "GET",
-          `/notifications/?page=${page}&limit=${limit}`,
-          undefined,
-          "/api/admin",
-        ),
-      ),
-      "The server did not return admin notifications.",
+    return getPersistentCache(
+      await getAdminPersistentCacheKey(cacheKey),
+      15_000,
+      forceRefresh,
+      async () => {
+        const data = requireData(
+          await readCached(cacheKey, () =>
+            request<AdminNotificationPage>(
+              "GET",
+              `/notifications/?page=${page}&limit=${limit}`,
+              undefined,
+              "/api/admin",
+            ),
+          ),
+          "The server did not return admin notifications.",
+        );
+        if (
+          !Array.isArray(data.notifications) ||
+          !data.pagination ||
+          typeof data.unreadCount !== "number"
+        ) {
+          throw new Error(
+            getFriendlyErrorMessage(
+              "The server returned an invalid notifications response.",
+            ),
+          );
+        }
+        return data;
+      },
+      undefined,
+      true,
     );
-    if (
-      !Array.isArray(data.notifications) ||
-      !data.pagination ||
-      typeof data.unreadCount !== "number"
-    ) {
-      throw new Error(
-        getFriendlyErrorMessage(
-          "The server returned an invalid notifications response.",
-        ),
-      );
-    }
-    return data;
   },
 
   async markAdminNotificationRead(id: string): Promise<void> {
@@ -1368,16 +1390,24 @@ export const adminMapsApi = {
 export const adminDashboardApi = {
   async getDashboard(forceRefresh = false): Promise<AdminDashboardData> {
     if (forceRefresh) invalidate("admin-dashboard");
-    return requireData(
-      await readCached("admin-dashboard", () =>
-        request<AdminDashboardData>(
-          "GET",
-          "/dashboard",
-          undefined,
-          "/api/admin",
+    return getPersistentCache(
+      await getAdminPersistentCacheKey("dashboard"),
+      15_000,
+      forceRefresh,
+      async () =>
+        requireData(
+          await readCached("admin-dashboard", () =>
+            request<AdminDashboardData>(
+              "GET",
+              "/dashboard",
+              undefined,
+              "/api/admin",
+            ),
+          ),
+          "The server did not return dashboard data.",
         ),
-      ),
-      "The server did not return dashboard data.",
+      undefined,
+      true,
     );
   },
 

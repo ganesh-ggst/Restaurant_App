@@ -124,15 +124,15 @@ export default function FloorDashboard() {
     }, [currentManager]),
   );
 
-  const fetchFloorData = useCallback(async () => {
+  const fetchFloorData = useCallback(async (forceRefresh = false) => {
     const [nextDashboard, nextLiveState] = await Promise.all([
-      floorManagerApi.getDashboard(),
-      floorManagerApi.getLiveState(),
+      floorManagerApi.getDashboard(forceRefresh),
+      floorManagerApi.getLiveState(forceRefresh),
     ]);
     let nextSessions: Record<string, unknown>[] = [];
     let sessionsError = "";
     try {
-      nextSessions = await floorManagerApi.getSessions();
+      nextSessions = await floorManagerApi.getSessions(forceRefresh);
     } catch (error) {
       sessionsError =
         error instanceof Error
@@ -165,9 +165,14 @@ export default function FloorDashboard() {
     [],
   );
 
-  const refreshNotificationStatus = useCallback(async () => {
+  const refreshNotificationStatus = useCallback(async (forceRefresh = false) => {
     try {
-      const page = await managerProfileApi.getNotifications(1, 20, true);
+      const page = await managerProfileApi.getNotifications(
+        1,
+        20,
+        true,
+        forceRefresh,
+      );
       setHasUnreadNotifications(page.unreadCount > 0);
     } catch (error) {
       console.error(
@@ -179,9 +184,9 @@ export default function FloorDashboard() {
 
   const refreshFloorData = useCallback(async () => {
     setIsRefreshing(true);
-    void refreshNotificationStatus();
+    void refreshNotificationStatus(true);
     try {
-      applyFloorData(await fetchFloorData());
+      applyFloorData(await fetchFloorData(true));
     } catch (error) {
       if (isAssignedBranchInactive(error)) {
         setDashboard(null);
@@ -240,11 +245,14 @@ export default function FloorDashboard() {
 
       let isFocused = true;
       let refreshInFlight = false;
+      let firstRefresh = true;
       const refresh = async () => {
         if (refreshInFlight) return;
         refreshInFlight = true;
         try {
-          const data = await fetchFloorData();
+          const forceRefresh = !firstRefresh;
+          firstRefresh = false;
+          const data = await fetchFloorData(forceRefresh);
           if (isFocused) applyFloorData(data);
         } catch (error) {
           if (isFocused) {
@@ -275,7 +283,7 @@ export default function FloorDashboard() {
       void refreshNotificationStatus();
       const interval = setInterval(() => {
         void refresh();
-        void refreshNotificationStatus();
+        void refreshNotificationStatus(true);
       }, 10_000);
       return () => {
         isFocused = false;
@@ -301,7 +309,7 @@ export default function FloorDashboard() {
                 if (newValue) {
                   let latestDashboard: FloorManagerDashboard;
                   try {
-                    latestDashboard = await floorManagerApi.getDashboard();
+                    latestDashboard = await floorManagerApi.getDashboard(true);
                   } catch (error) {
                     if (isAssignedBranchInactive(error)) {
                       setBranchIsOffline(true);
@@ -326,8 +334,8 @@ export default function FloorDashboard() {
                   setBranchIsOffline(false);
                 } else {
                   const [latestDashboard, latestLiveState] = await Promise.all([
-                    floorManagerApi.getDashboard(),
-                    floorManagerApi.getLiveState(),
+                    floorManagerApi.getDashboard(true),
+                    floorManagerApi.getLiveState(true),
                   ]);
                   const latestTables = getFloorTables(latestLiveState);
                   setDashboard(latestDashboard);
