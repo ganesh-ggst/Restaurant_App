@@ -10,6 +10,8 @@ import {
 import {
   requestInitialPermissions,
 } from "../services/initial-permissions";
+import { authApi } from "../services/api/auth";
+import { registerPushDeviceForUser } from "../services/push-notifications";
 
 export default function InitialPermissionsScreen() {
   const router = useRouter();
@@ -48,10 +50,19 @@ export default function InitialPermissionsScreen() {
                 result.error,
               ),
             );
+
+          return authApi.getAccessToken();
+        })
+        .then((accessToken) => {
+          if (!isCurrent || !accessToken) return;
+          return registerPushDeviceForUser(accessToken);
         })
         .catch((permissionError: unknown) => {
           if (!isCurrent) return;
-          console.error("Unable to finish initial permission requests.", permissionError);
+          console.error(
+            "Unable to complete notification permission setup or device registration.",
+            permissionError,
+          );
         })
         .finally(() => {
           if (!isCurrent) return;

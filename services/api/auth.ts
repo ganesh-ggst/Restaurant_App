@@ -4,6 +4,7 @@ import * as SecureStore from "expo-secure-store";
 import { Platform } from "react-native";
 
 import { clearAccountPersistentCache } from "./persistent-cache";
+import { unregisterPushDeviceForUser } from "../push-notifications";
 import { getFriendlyErrorMessage } from "../../utils/friendly-error";
 
 export interface AuthUser {
@@ -360,8 +361,17 @@ export const authApi = {
     const accessToken = await getStoredToken(ACCESS_TOKEN_KEY);
     let signOutError: Error | undefined;
 
-    try {
-      if (accessToken) {
+    if (accessToken) {
+      try {
+        await unregisterPushDeviceForUser(accessToken);
+      } catch (error) {
+        signOutError =
+          error instanceof Error
+            ? error
+            : new Error("Unable to unregister this device for notifications.");
+      }
+
+      try {
         const url = getAuthUrl("signout");
         const response = await runApiRequest("POST", url, accessToken, () =>
           axios.post<ApiEnvelope<{ signedOut: boolean }>>(url, {}, {
@@ -378,26 +388,27 @@ export const authApi = {
             response.data?.message ===
             "Authentication session has ended. Please sign in again"
           ) {
-            return;
+            // The session has already been signed out on the server.
+          } else {
+            throw new Error(
+              response.data?.message || "The server could not sign you out.",
+            );
           }
-          throw new Error(
-            response.data?.message || "The server could not sign you out.",
-          );
+        }
+      } catch (error) {
+        if (
+          !(
+            isAxiosError<ApiEnvelope<unknown>>(error) &&
+            error.response?.data?.message ===
+              "Authentication session has ended. Please sign in again"
+          )
+        ) {
+          signOutError ??= getRequestError(error);
         }
       }
-    } catch (error) {
-      if (
-        isAxiosError<ApiEnvelope<unknown>>(error) &&
-        error.response?.data?.message ===
-          "Authentication session has ended. Please sign in again"
-      ) {
-        return;
-      }
-      signOutError = getRequestError(error);
-    } finally {
-      await authApi.clearLocalSession();
     }
 
+    await authApi.clearLocalSession();
     if (signOutError) {
       throw signOutError;
     }

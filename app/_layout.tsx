@@ -2,12 +2,26 @@ import { Stack, useRouter } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { useColorScheme } from "nativewind";
 import { useEffect, useState } from "react";
-import { Alert } from "react-native";
+import { Alert, AppState, Platform } from "react-native";
+import Constants from "expo-constants";
 import "../global.css";
-import { subscribeToInvalidAuthSession } from "../services/api/auth";
+import {
+  subscribeToAuthSessionChanges,
+  subscribeToInvalidAuthSession,
+  authApi,
+} from "../services/api/auth";
 import { useAppTheme } from "../hooks/useAppTheme";
 import { startRealtimeUpdates } from "../services/realtime";
 import { loadThemePreference } from "../services/theme-preference";
+import { registerPushDeviceForUser } from "../services/push-notifications";
+
+type NotificationsModule = typeof import("expo-notifications");
+
+function getNotificationsModule(): NotificationsModule | null {
+  if (Platform.OS === "web") return null;
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  return require("expo-notifications") as NotificationsModule;
+}
 
 SplashScreen.preventAutoHideAsync();
 
@@ -18,6 +32,51 @@ export default function RootLayout() {
   const [themeRestored, setThemeRestored] = useState(false);
 
   useEffect(() => startRealtimeUpdates(), []);
+  useEffect(() => {
+    let active = true;
+    const registerDevice = async () => {
+      try {
+        const accessToken = await authApi.getAccessToken();
+        if (active && accessToken) {
+          await registerPushDeviceForUser(accessToken);
+        }
+      } catch (error) {
+        console.error("Unable to register this device for push notifications.", error);
+      }
+    };
+
+    void registerDevice();
+    const unsubscribe = subscribeToAuthSessionChanges(() => {
+      void registerDevice();
+    });
+    const appStateSubscription = AppState.addEventListener(
+      "change",
+      (nextState) => {
+        if (nextState === "active") void registerDevice();
+      },
+    );
+
+    return () => {
+      active = false;
+      unsubscribe();
+      appStateSubscription.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    const notifications = getNotificationsModule();
+    if (!notifications || Constants.expoGoConfig) return;
+
+    notifications.setNotificationHandler({
+      handleNotification: async () => ({
+        shouldPlaySound: true,
+        shouldSetBadge: true,
+        shouldShowBanner: true,
+        shouldShowList: true,
+      }),
+    });
+  }, []);
+
   useEffect(
     () =>
       subscribeToInvalidAuthSession(() => {

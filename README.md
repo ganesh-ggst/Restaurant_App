@@ -130,6 +130,27 @@ therefore correct for producing an APK and AAB; the important extra step is
 running Expo prebuild after pulling the config changes so the generated Gradle
 project has R8 enabled.
 
+# Push notifications
+
+The first-run permission flow asks only for notification permission. After a
+user signs in, the app registers its persisted installation ID and Expo push
+token with `POST /api/notifications/devices/register`. The push registration
+response and offer preference are cached on the device. Offer notifications
+can be enabled or disabled from Profile > Notifications; signing out calls
+`DELETE /api/notifications/devices/:deviceId`.
+
+Remote push delivery requires an installed development or release build; Expo
+Go does not support remote push notifications on Android. Configure Android
+FCM v1 credentials and the required iOS APNs credentials in EAS before testing
+or releasing. The backend must use the Expo project credentials and send
+notifications through Expo's Push Service.
+
+`EXPO_ACCESS_TOKEN` is a backend secret used by the server when calling Expo's
+Push Service. Keep it in the backend's environment/secret manager; never add
+it to this app's `EXPO_PUBLIC_*` variables, app config, or source code. The app
+uses the Expo project ID already configured in `app.json` to obtain device push
+tokens.
+
 Both local release builds generate the matching R8 mapping file at
 `android/app/build/outputs/mapping/release/mapping.txt`. Keep a copy of that
 file for every release and upload it in Google Play Console with the
