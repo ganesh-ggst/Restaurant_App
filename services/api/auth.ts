@@ -50,6 +50,7 @@ const REQUEST_TIMEOUT_MS = 15_000;
 const SIGNUP_TOKEN_KEY = "restaurant.signupToken";
 const ACCESS_TOKEN_KEY = "restaurant.accessToken";
 const CACHE_USER_ID_KEY = "restaurant.cacheUserId";
+const LAST_LOGIN_PHONE_KEY = "restaurant.lastLoginPhone";
 const authSessionListeners = new Set<() => void>();
 const invalidAuthSessionListeners = new Set<() => void>();
 
@@ -95,6 +96,14 @@ function normalizePhone(phone: string): string {
   }
 
   return nationalNumber;
+}
+
+async function saveLastLoginPhone(phone: string): Promise<void> {
+  try {
+    await setStoredToken(LAST_LOGIN_PHONE_KEY, normalizePhone(phone));
+  } catch (error) {
+    console.warn("Unable to save the previous login number on this device.", error);
+  }
 }
 
 function getAuthUrl(path: string): string {
@@ -275,6 +284,7 @@ export const authApi = {
       await deleteStoredToken(SIGNUP_TOKEN_KEY);
       await setStoredToken(ACCESS_TOKEN_KEY, data.accessToken);
       await setStoredToken(CACHE_USER_ID_KEY, data.user.id);
+      await saveLastLoginPhone(phone);
       notifyAuthSessionChanged();
     }
 
@@ -310,6 +320,7 @@ export const authApi = {
     await setStoredToken(ACCESS_TOKEN_KEY, data.accessToken);
     await setStoredToken(CACHE_USER_ID_KEY, data.user.id);
     await deleteStoredToken(SIGNUP_TOKEN_KEY);
+    await saveLastLoginPhone(data.user.phone);
     notifyAuthSessionChanged();
     return data;
   },
@@ -332,6 +343,10 @@ export const authApi = {
 
   async getCacheUserId(): Promise<string | null> {
     return getStoredToken(CACHE_USER_ID_KEY);
+  },
+
+  async getLastLoginPhone(): Promise<string | null> {
+    return getStoredToken(LAST_LOGIN_PHONE_KEY);
   },
 
   async rememberCacheUserId(userId: string): Promise<void> {

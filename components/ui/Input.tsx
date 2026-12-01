@@ -1,5 +1,10 @@
 import { forwardRef, type ComponentRef } from "react";
-import { Text, TextInput, View } from "react-native";
+import {
+  Text,
+  TextInput,
+  View,
+  type TextInputProps,
+} from "react-native";
 import { useAppTheme } from "../../hooks/useAppTheme";
 
 interface InputProps {
@@ -12,8 +17,11 @@ interface InputProps {
     | "default"
     | "email-address"
     | "numeric"
+    | "number-pad"
     | "phone-pad"
     | "decimal-pad";
+  autoComplete?: TextInputProps["autoComplete"];
+  textContentType?: TextInputProps["textContentType"];
   autoCapitalize?: "none" | "sentences" | "words" | "characters";
   editable?: boolean;
   error?: string;
@@ -32,6 +40,8 @@ export const Input = forwardRef<ComponentRef<typeof TextInput>, InputProps>(
       onChangeText,
       secureTextEntry = false,
       keyboardType = "default",
+      autoComplete,
+      textContentType,
       autoCapitalize = "none",
       editable = true,
       error,
@@ -68,6 +78,8 @@ export const Input = forwardRef<ComponentRef<typeof TextInput>, InputProps>(
             onChangeText={onChangeText}
             secureTextEntry={secureTextEntry}
             keyboardType={keyboardType}
+            autoComplete={autoComplete}
+            textContentType={textContentType}
             autoCapitalize={autoCapitalize}
             editable={editable}
             maxLength={maxLength}
@@ -94,3 +106,5 @@ export const Input = forwardRef<ComponentRef<typeof TextInput>, InputProps>(
     );
   },
 );
+
+Input.displayName = "Input";
