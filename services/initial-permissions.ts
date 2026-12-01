@@ -11,7 +11,7 @@ import {
   isExpoGo,
 } from "./speech-recognition";
 
-const FLOW_COMPLETE_KEY = "restaurant.initialPermissions.allPermissionsV6";
+const FLOW_COMPLETE_KEY = "restaurant.initialPermissions.allPermissionsV8";
 
 export interface InitialPermissionResult {
   label: string;
@@ -80,21 +80,39 @@ export async function requestInitialPermissions(
   );
 
   await collect("Microphone", async () => {
+    if (Platform.OS === "android" && isExpoGo()) {
+      return { label: "Microphone", status: "notRequired" };
+    }
+
     const speechRecognition = getSpeechRecognitionPackage();
-    if (!speechRecognition) {
-      if (isExpoGo()) {
-        return { label: "Microphone", status: "notRequired" };
-      }
+    if (speechRecognition) {
+      return permissionResult(
+        "Microphone",
+        await speechRecognition.ExpoSpeechRecognitionModule.requestMicrophonePermissionsAsync(),
+      );
+    }
+
+    if (Platform.OS !== "android") {
       const loadError = getSpeechRecognitionLoadError();
       throw loadError instanceof Error
         ? loadError
         : new Error("The microphone permission module is unavailable.");
     }
 
-    return permissionResult(
-      "Microphone",
-      await speechRecognition.ExpoSpeechRecognitionModule.requestMicrophonePermissionsAsync(),
+    const result = await PermissionsAndroid.request(
+      PermissionsAndroid.PERMISSIONS.RECORD_AUDIO,
+      {
+        title: "Allow microphone access",
+        message: "Allow Green Spice to use the microphone for voice search.",
+        buttonPositive: "Allow",
+        buttonNegative: "Don't allow",
+      },
     );
+    return {
+      label: "Microphone",
+      status:
+        result === PermissionsAndroid.RESULTS.GRANTED ? "granted" : "denied",
+    };
   });
 
   await collect("Phone", async () => {
