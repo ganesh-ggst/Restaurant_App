@@ -12,7 +12,7 @@ import {
   isExpoGo,
 } from "./speech-recognition";
 
-const FLOW_COMPLETE_KEY = "restaurant.initialPermissions.allPermissionsV3";
+const FLOW_COMPLETE_KEY = "restaurant.initialPermissions.allPermissionsV4";
 
 export interface InitialPermissionResult {
   label: string;

@@ -5,6 +5,7 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { VideoView, useVideoPlayer } from "expo-video";
 import {
   ActivityIndicator,
+  Image,
   Pressable,
   StyleSheet,
   Text,
@@ -303,14 +304,23 @@ export default function AuthSplashScreen() {
           onPlaybackError={setErrorMessage}
           onPlaybackEnd={continueToDestination}
         />
-      ) : null}
-      {loading ? (
-        <ActivityIndicator
-          color={theme.primary}
-          size="large"
-          style={styles.loading}
-        />
-      ) : null}
+      ) : (
+        <View style={styles.branding}>
+          <Image
+            source={require("../assets/images/splash-icon.png")}
+            resizeMode="contain"
+            accessibilityLabel="Green Spice"
+            style={styles.brandingImage}
+          />
+          {loading ? (
+            <ActivityIndicator
+              color={theme.primary}
+              size="large"
+              style={styles.brandingLoader}
+            />
+          ) : null}
+        </View>
+      )}
       {displayedError ? (
         <View style={styles.errorOverlay}>
           <Text style={[styles.errorText, { color: theme.text }]}>
@@ -349,10 +359,17 @@ const styles = StyleSheet.create({
   video: {
     ...StyleSheet.absoluteFill,
   },
-  loading: {
+  branding: {
     ...StyleSheet.absoluteFill,
     alignItems: "center",
     justifyContent: "center",
+  },
+  brandingImage: {
+    width: 180,
+    height: 180,
+  },
+  brandingLoader: {
+    marginTop: 24,
   },
   errorOverlay: {
     position: "absolute",
