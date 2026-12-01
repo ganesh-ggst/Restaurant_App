@@ -5,8 +5,6 @@ import { StatusBar } from "expo-status-bar";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { VideoView, useVideoPlayer } from "expo-video";
 import {
-  ActivityIndicator,
-  Image,
   Pressable,
   StyleSheet,
   Text,
@@ -42,10 +40,12 @@ function isExpiredSessionError(error: unknown): boolean {
 
 function SplashVideo({
   uri,
+  onReady,
   onPlaybackError,
   onPlaybackEnd,
 }: {
   uri: string;
+  onReady: () => void;
   onPlaybackError: (message: string) => void;
   onPlaybackEnd: () => void;
 }) {
@@ -60,11 +60,14 @@ function SplashVideo({
   useEventListener(player, "playToEnd", onPlaybackEnd);
 
   useEffect(() => {
-    if (status === "readyToPlay") player.play();
+    if (status === "readyToPlay") {
+      onReady();
+      player.play();
+    }
     if (status === "error") {
       onPlaybackError(error?.message ?? "The intro video could not be played.");
     }
-  }, [error?.message, onPlaybackError, player, status]);
+  }, [error?.message, onPlaybackError, onReady, player, status]);
 
   return (
     <VideoView
@@ -109,6 +112,14 @@ export default function AuthSplashScreen() {
   const [errorMessage, setErrorMessage] = useState("");
   const [splashFinished, setSplashFinished] = useState(false);
   const nativeSplashHidden = useRef(false);
+
+  const hideNativeSplash = useCallback(() => {
+    if (nativeSplashHidden.current) return;
+    nativeSplashHidden.current = true;
+    void SplashScreen.hideAsync().catch((error: unknown) => {
+      console.error("Unable to hide the native splash screen.", error);
+    });
+  }, []);
 
   const restoreSession = useCallback(async () => {
     setSessionLoading(true);
@@ -219,6 +230,7 @@ export default function AuthSplashScreen() {
 
     void hasCompletedInitialPermissions()
       .then((permissionsCompleted) => {
+        hideNativeSplash();
         if (permissionsCompleted) {
           router.replace({
             pathname: destination,
@@ -236,6 +248,7 @@ export default function AuthSplashScreen() {
         }
       })
       .catch((error: unknown) => {
+        hideNativeSplash();
         hasNavigated.current = false;
         setErrorMessage(
           error instanceof Error
@@ -247,6 +260,7 @@ export default function AuthSplashScreen() {
     branchId,
     destination,
     isGuest,
+    hideNativeSplash,
     phone,
     router,
     sessionError,
@@ -282,6 +296,10 @@ export default function AuthSplashScreen() {
   ]);
 
   useEffect(() => {
+    if (sessionError) hideNativeSplash();
+  }, [hideNativeSplash, sessionError]);
+
+  useEffect(() => {
     let isCurrent = true;
 
     const loadSplashVideo = async () => {
@@ -291,7 +309,6 @@ export default function AuthSplashScreen() {
         if (!isCurrent) return;
         if (!media || media.mediaType !== "video") {
           setVideoUrl(null);
-          setErrorMessage("No active splash screen video is available.");
           return;
         }
         setErrorMessage("");
@@ -307,11 +324,7 @@ export default function AuthSplashScreen() {
         applySplashMedia(media);
       } catch (error) {
         if (isCurrent) {
-          setErrorMessage(
-            error instanceof Error
-              ? error.message
-              : "Unable to load the splash screen video.",
-          );
+          console.warn("Unable to load optional splash-screen video.", error);
         }
       } finally {
         if (isCurrent) setMediaLoadedForBranch(branchId);
@@ -324,50 +337,27 @@ export default function AuthSplashScreen() {
     };
   }, [branchId]);
 
-  const hideNativeSplash = useCallback(() => {
-    if (nativeSplashHidden.current) return;
-    nativeSplashHidden.current = true;
-    void SplashScreen.hideAsync().catch((error: unknown) => {
-      console.error("Unable to hide the native splash screen.", error);
-    });
+  const handlePlaybackError = useCallback((message: string) => {
+    console.warn("Unable to play splash-screen video.", message);
+    setVideoUrl(null);
   }, []);
 
   const displayedError = sessionError || errorMessage;
-  const mediaLoading = mediaLoadedForBranch !== branchId;
-  const loading = sessionLoading || mediaLoading;
   const handleContinue = sessionError
     ? () => void restoreSession()
     : finishSplash;
 
   return (
-    <View
-      onLayout={hideNativeSplash}
-      style={[styles.container, { backgroundColor: theme.bg }]}
-    >
+    <View style={[styles.container, { backgroundColor: theme.bg }]}>
       <StatusBar hidden />
-      {videoUrl ? (
+      {videoUrl && !splashFinished ? (
         <SplashVideo
           uri={videoUrl}
-          onPlaybackError={setErrorMessage}
+          onReady={hideNativeSplash}
+          onPlaybackError={handlePlaybackError}
           onPlaybackEnd={finishSplash}
         />
-      ) : (
-        <View style={styles.branding}>
-          <Image
-            source={require("../assets/images/splash-icon.png")}
-            resizeMode="contain"
-            accessibilityLabel="Green Spice"
-            style={styles.brandingImage}
-          />
-          {loading ? (
-            <ActivityIndicator
-              color={theme.primary}
-              size="large"
-              style={styles.brandingLoader}
-            />
-          ) : null}
-        </View>
-      )}
+      ) : null}
       {displayedError ? (
         <View style={styles.errorOverlay}>
           <Text style={[styles.errorText, { color: theme.text }]}>
@@ -405,18 +395,6 @@ const styles = StyleSheet.create({
   },
   video: {
     ...StyleSheet.absoluteFill,
-  },
-  branding: {
-    ...StyleSheet.absoluteFill,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  brandingImage: {
-    width: 180,
-    height: 180,
-  },
-  brandingLoader: {
-    marginTop: 24,
   },
   errorOverlay: {
     position: "absolute",

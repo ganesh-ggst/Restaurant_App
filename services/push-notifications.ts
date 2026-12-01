@@ -33,7 +33,7 @@ export interface PushPermissionResult {
   error?: string;
 }
 
-export function isPushNotificationsSupported(): boolean {
+function isPushSupported(): boolean {
   return Platform.OS !== "web" && !isExpoGo();
 }
 
@@ -92,7 +92,7 @@ export async function requestPushNotificationsPermission(): Promise<PushPermissi
 }
 
 export async function showWelcomeNotification(): Promise<void> {
-  if (!isPushNotificationsSupported() || welcomeNotificationShown) return;
+  if (!isPushSupported() || welcomeNotificationShown) return;
   if (welcomeNotificationRequest) return welcomeNotificationRequest;
 
   welcomeNotificationRequest = (async () => {
@@ -120,7 +120,7 @@ export async function showWelcomeNotification(): Promise<void> {
 export async function registerPushDeviceForUser(
   accessToken: string,
 ): Promise<PushDeviceRegistration | null> {
-  if (!isPushNotificationsSupported()) return null;
+  if (!isPushSupported()) return null;
   if (registrationRequest) return registrationRequest;
 
   registrationRequest = (async () => {
@@ -176,7 +176,7 @@ export async function setPushOffersEnabled(
   accessToken: string,
   offersEnabled: boolean,
 ): Promise<PushDeviceRegistration> {
-  if (!isPushNotificationsSupported()) {
+  if (!isPushSupported()) {
     throw new Error("Offer push preferences require an installed app build.");
   }
 
