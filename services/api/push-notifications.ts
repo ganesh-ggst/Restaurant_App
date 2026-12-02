@@ -24,6 +24,14 @@ function getApiMessage(value: unknown): string | undefined {
   return typeof value.message === "string" ? value.message : undefined;
 }
 
+function normalizeAccessToken(accessToken: string): string {
+  const token = accessToken.trim().replace(/^Bearer\s+/i, "").trim();
+  if (!token) {
+    throw new Error("Your login session is missing. Please sign in again.");
+  }
+  return token;
+}
+
 function parseRegistrationResponse(value: unknown): PushDeviceRegistration {
   let data = value;
   if (isRecord(value) && "success" in value) {
@@ -97,11 +105,13 @@ async function request<T>(
     );
   }
 
+  const bearerToken = normalizeAccessToken(accessToken);
   const url = `${API_BASE_URL}/api/notifications/devices${path}`;
   console.info("[Push notifications] HTTP request starting", {
     method,
     url,
-    authorizationHeaderAttached: Boolean(accessToken),
+    authorizationHeaderAttached: true,
+    bearerPrefixNormalized: /^Bearer\s/i.test(accessToken.trim()),
   });
 
   try {
@@ -112,7 +122,7 @@ async function request<T>(
       timeout: REQUEST_TIMEOUT_MS,
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${accessToken}`,
+        Authorization: `Bearer ${bearerToken}`,
       },
     });
 
@@ -133,7 +143,7 @@ async function request<T>(
         url,
         status: error.response?.status ?? null,
         code: error.code ?? null,
-        authorizationHeaderAttached: Boolean(accessToken),
+        authorizationHeaderAttached: true,
       });
 
       const message = getApiMessage(error.response?.data);
@@ -177,7 +187,8 @@ export async function registerPushDevice(
   console.info("[Push notifications] Register request", {
     endpoint,
     deviceId: device.deviceId,
-    authorizationHeaderAttached: Boolean(accessToken),
+    authorizationHeaderAttached: Boolean(accessToken.trim()),
+    bearerPrefixProvided: /^Bearer\s/i.test(accessToken.trim()),
   });
 
   try {
@@ -201,7 +212,7 @@ export async function registerPushDevice(
     console.error("[Push notifications] Register request failed", {
       endpoint,
       deviceId: device.deviceId,
-      authorizationHeaderAttached: Boolean(accessToken),
+      authorizationHeaderAttached: Boolean(accessToken.trim()),
       message: error instanceof Error ? error.message : "Unknown request error",
     });
     throw error;
