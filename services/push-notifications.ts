@@ -149,7 +149,10 @@ export async function registerPushDeviceForUser(
     }
 
     const deviceId = await getDeviceId();
+    console.info("[Push notifications] Device ID prepared.", { deviceId });
+    console.info("[Push notifications] Requesting an Expo push token.");
     const expoPushToken = await getExpoPushToken();
+    console.info("[Push notifications] Expo push token acquired.");
     const registration = await registerPushDevice(accessToken, {
       deviceId,
       expoPushToken,

@@ -1,4 +1,4 @@
-import Constants, { AppOwnership, ExecutionEnvironment } from "expo-constants";
+import { isRunningInExpoGo } from "expo";
 import { Platform } from "react-native";
 
 type SpeechRecognitionPackage = typeof import("expo-speech-recognition");
@@ -7,12 +7,7 @@ let speechRecognitionPackage: SpeechRecognitionPackage | null | undefined;
 let speechRecognitionLoadError: unknown;
 
 export function isExpoGo(): boolean {
-  return (
-    Constants.appOwnership === AppOwnership.Expo ||
-    (Constants.executionEnvironment === ExecutionEnvironment.StoreClient &&
-      (Constants.expoGoConfig !== null ||
-        typeof Constants.expoVersion === "string"))
-  );
+  return isRunningInExpoGo();
 }
 
 export function getSpeechRecognitionPackage():
