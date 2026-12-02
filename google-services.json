@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "440213660123",
+    "project_id": "green-spice",
+    "storage_bucket": "green-spice.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:440213660123:android:8b34e243fc4975a5b487fe",
+        "android_client_info": {
+          "package_name": "com.ggst.greenspice"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBOp2IW8yY-PHvHxiW_o2EPj-t_bCy1w5s"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

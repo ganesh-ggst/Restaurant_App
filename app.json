@@ -17,6 +17,7 @@
     },
     "android": {
       "softwareKeyboardLayoutMode": "resize",
+      "googleServicesFile": "./google-services.json",
       "permissions": [
         "android.permission.CALL_PHONE",
         "android.permission.POST_NOTIFICATIONS"
@@ -44,6 +45,7 @@
             "compileSdkVersion": 37,
             "targetSdkVersion": 36,
             "enableMinifyInReleaseBuilds": true,
+            "extraProguardRules": "-keep class androidx.work.impl.WorkDatabase_Impl { public <init>(); }",
             "enableShrinkResourcesInReleaseBuilds": false,
             "usesCleartextTraffic": true
           }
