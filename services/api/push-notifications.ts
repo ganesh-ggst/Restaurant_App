@@ -6,25 +6,87 @@ export interface PushDeviceRegistration {
   deviceId: string;
   platform: string;
   deviceName: string;
-  isActive: boolean;
   offersEnabled: boolean;
-  lastRegisteredAt: string;
-  lastSeenAt: string;
-}
-
-interface ApiEnvelope<T> {
-  success: boolean;
-  message: string;
-  data?: T;
+  isActive?: boolean;
+  lastRegisteredAt?: string;
+  lastSeenAt?: string;
 }
 
 const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL?.trim().replace(/\/+$/, "");
 const REQUEST_TIMEOUT_MS = 15_000;
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function getApiMessage(value: unknown): string | undefined {
+  if (!isRecord(value)) return undefined;
+  return typeof value.message === "string" ? value.message : undefined;
+}
+
+function parseRegistrationResponse(value: unknown): PushDeviceRegistration {
+  let data = value;
+  if (isRecord(value) && "success" in value) {
+    if (value.success !== true) {
+      throw new Error(
+        getApiMessage(value) || "The server could not register this device.",
+      );
+    }
+    data = value.data;
+  }
+
+  if (
+    !isRecord(data) ||
+    typeof data.deviceId !== "string" ||
+    typeof data.platform !== "string" ||
+    typeof data.deviceName !== "string" ||
+    typeof data.offersEnabled !== "boolean"
+  ) {
+    throw new Error("The server returned invalid push device details.");
+  }
+
+  return {
+    deviceId: data.deviceId,
+    platform: data.platform,
+    deviceName: data.deviceName,
+    offersEnabled: data.offersEnabled,
+    ...(typeof data.isActive === "boolean" ? { isActive: data.isActive } : {}),
+    ...(typeof data.lastRegisteredAt === "string"
+      ? { lastRegisteredAt: data.lastRegisteredAt }
+      : {}),
+    ...(typeof data.lastSeenAt === "string"
+      ? { lastSeenAt: data.lastSeenAt }
+      : {}),
+  };
+}
+
+function parseUnregisterResponse(
+  value: unknown,
+): { deviceId?: string; unregistered?: boolean } {
+  if (!isRecord(value) || value.success !== true) {
+    throw new Error(
+      getApiMessage(value) || "The server could not unregister this device.",
+    );
+  }
+  if (!isRecord(value.data)) {
+    throw new Error("The server returned no device unregistration details.");
+  }
+
+  return {
+    ...(typeof value.data.deviceId === "string"
+      ? { deviceId: value.data.deviceId }
+      : {}),
+    ...(typeof value.data.unregistered === "boolean"
+      ? { unregistered: value.data.unregistered }
+      : {}),
+  };
+}
+
 async function request<T>(
   method: "POST" | "DELETE",
   path: string,
   accessToken: string,
+  parseResponse: (value: unknown) => T,
   body?: Record<string, unknown>,
 ): Promise<T> {
   if (!API_BASE_URL) {
@@ -43,7 +105,7 @@ async function request<T>(
   });
 
   try {
-    const response = await axios.request<ApiEnvelope<T>>({
+    const response = await axios.request<unknown>({
       method,
       url,
       data: body,
@@ -54,23 +116,18 @@ async function request<T>(
       },
     });
 
+    const envelope = isRecord(response.data) ? response.data : null;
     console.info("[Push notifications] HTTP response received", {
       method,
       url,
       status: response.status,
-      success: response.data?.success ?? false,
-      message: response.data?.message,
+      success: typeof envelope?.success === "boolean" ? envelope.success : null,
+      message: getApiMessage(response.data),
     });
 
-    if (!response.data?.success || response.data.data === undefined) {
-      throw new Error(
-        response.data?.message || "The notification API returned no data.",
-      );
-    }
-
-    return response.data.data;
+    return parseResponse(response.data);
   } catch (error) {
-    if (isAxiosError<ApiEnvelope<unknown>>(error)) {
+    if (isAxiosError<unknown>(error)) {
       console.error("[Push notifications] HTTP request failed", {
         method,
         url,
@@ -79,7 +136,7 @@ async function request<T>(
         authorizationHeaderAttached: Boolean(accessToken),
       });
 
-      const message = error.response?.data?.message;
+      const message = getApiMessage(error.response?.data);
       if (message) throw new Error(getFriendlyErrorMessage(message));
       if (error.response) {
         throw new Error(
@@ -128,6 +185,7 @@ export async function registerPushDevice(
       "POST",
       "/register",
       accessToken,
+      parseRegistrationResponse,
       device,
     );
     console.info("[Push notifications] Register response", {
@@ -135,10 +193,7 @@ export async function registerPushDevice(
       isActive: data.isActive,
     });
 
-    if (
-      data.deviceId !== device.deviceId ||
-      typeof data.offersEnabled !== "boolean"
-    ) {
+    if (data.deviceId !== device.deviceId) {
       throw new Error("The server returned invalid push device details.");
     }
     return data;
@@ -166,6 +221,7 @@ export async function unregisterPushDevice(
     "DELETE",
     `/${encodeURIComponent(deviceId)}`,
     accessToken,
+    parseUnregisterResponse,
   );
   console.info("[Push notifications] Unregister response", {
     deviceId: data.deviceId ?? null,
