@@ -52,6 +52,7 @@ import { operationsCache } from "../../../services/api/operations-cache";
 import {
   getLocalManagerAvatarUri,
   managerProfileApi,
+  subscribeToManagerNotificationCount,
 } from "../../../services/api/manager-profile";
 import { getManagerDestination } from "../../../services/authRouting";
 
@@ -401,6 +402,11 @@ export default function OperationsDashboardScreen() {
   const initialDashboardLoadManagerId = useRef<string | null>(null);
   const quickInventoryOffset = useRef(0);
   const shouldScrollToQuickInventory = useRef(false);
+
+  useEffect(
+    () => subscribeToManagerNotificationCount(setUnreadCount),
+    [],
+  );
 
   useFocusEffect(
     useCallback(() => {

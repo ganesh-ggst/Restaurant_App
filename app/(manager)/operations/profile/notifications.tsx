@@ -13,10 +13,12 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Card } from "../../../../components/ui/Card";
+import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useAppTheme } from "../../../../hooks/useAppTheme";
 import {
   ManagerNotification,
   managerProfileApi,
+  publishManagerNotificationCount,
 } from "../../../../services/api/manager-profile";
 
 function notificationId(notification: ManagerNotification): string | undefined {
@@ -39,24 +41,38 @@ export default function OperationsNotificationsScreen({
   const [deletingAll, setDeletingAll] = useState(false);
   const hasLoaded = useRef(false);
 
-  const loadNotifications = useCallback(async (isRefresh = false) => {
-    if (isRefresh) setRefreshing(true);
-    else if (!hasLoaded.current) setLoading(true);
-    try {
-      const page = await managerProfileApi.getNotifications();
-      setNotifications(page.notifications);
-      setUnreadCount(page.unreadCount);
-      hasLoaded.current = true;
-    } catch (error) {
-      Alert.alert(
-        "Unable to load notifications",
-        error instanceof Error ? error.message : "Please try again.",
-      );
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, []);
+  const loadNotifications = useCallback(
+    async (
+      isRefresh = false,
+      forceRefresh = false,
+      silent = false,
+    ) => {
+      if (isRefresh) setRefreshing(true);
+      else if (!hasLoaded.current) setLoading(true);
+      try {
+        const page = await managerProfileApi.getNotifications(
+          1,
+          20,
+          false,
+          forceRefresh,
+        );
+        setNotifications(page.notifications);
+        setUnreadCount(page.unreadCount);
+        publishManagerNotificationCount(page.unreadCount);
+        hasLoaded.current = true;
+      } catch (error) {
+        if (silent) throw error;
+        Alert.alert(
+          "Unable to load notifications",
+          error instanceof Error ? error.message : "Please try again.",
+        );
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [],
+  );
 
   useFocusEffect(
     useCallback(() => {
@@ -64,13 +80,41 @@ export default function OperationsNotificationsScreen({
     }, [loadNotifications]),
   );
 
+  useAutoRefresh(
+    () => loadNotifications(false, true, true),
+    !loading,
+    15_000,
+  );
+
   const markRead = async (id: string) => {
     if (busyId || deletingAll) return;
+    const wasUnread = notifications.some(
+      (notification) =>
+        notificationId(notification) === id &&
+        !(notification.isRead ?? notification.read ?? false),
+    );
     setBusyId(id);
+    setNotifications((current) =>
+      current.map((notification) =>
+        notificationId(notification) === id
+          ? { ...notification, isRead: true, read: true }
+          : notification,
+      ),
+    );
+    if (wasUnread) {
+      const nextUnreadCount = Math.max(0, unreadCount - 1);
+      setUnreadCount(nextUnreadCount);
+      publishManagerNotificationCount(nextUnreadCount);
+    }
     try {
       await managerProfileApi.markNotificationRead(id);
-      await loadNotifications();
     } catch (error) {
+      void loadNotifications(false, true, true).catch((refreshError: unknown) => {
+        console.error(
+          "Unable to refresh notifications after a failed mark-read request.",
+          refreshError,
+        );
+      });
       Alert.alert(
         "Unable to mark notification as read",
         error instanceof Error ? error.message : "Please try again.",
@@ -83,10 +127,24 @@ export default function OperationsNotificationsScreen({
   const markAllRead = async () => {
     if (busyId || deletingAll) return;
     setBusyId("all");
+    setNotifications((current) =>
+      current.map((notification) => ({
+        ...notification,
+        isRead: true,
+        read: true,
+      })),
+    );
+    setUnreadCount(0);
+    publishManagerNotificationCount(0);
     try {
       await managerProfileApi.markAllNotificationsRead();
-      await loadNotifications();
     } catch (error) {
+      void loadNotifications(false, true, true).catch((refreshError: unknown) => {
+        console.error(
+          "Unable to refresh notifications after a failed mark-all request.",
+          refreshError,
+        );
+      });
       Alert.alert(
         "Unable to mark notifications as read",
         error instanceof Error ? error.message : "Please try again.",
@@ -122,6 +180,7 @@ export default function OperationsNotificationsScreen({
       )();
       setNotifications([]);
       setUnreadCount(0);
+      publishManagerNotificationCount(0);
     } catch (error) {
       Alert.alert(
         "Unable to delete notifications",

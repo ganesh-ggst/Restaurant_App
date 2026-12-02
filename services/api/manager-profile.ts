@@ -4,8 +4,10 @@ import { runApiRequest } from "./request-dedupe";
 import { authApi } from "./auth";
 import { getFriendlyErrorMessage } from "../../utils/friendly-error";
 import {
+  clearAccountPersistentCache,
   getAccountCacheScope,
   getPersistentCache,
+  invalidatePersistentCache,
 } from "./persistent-cache";
 
 interface ApiEnvelope<T> {
@@ -85,6 +87,27 @@ export interface ManagerNotificationPage {
     pages: number;
   };
   unreadCount: number;
+}
+
+type ManagerNotificationCountListener = (unreadCount: number) => void;
+const managerNotificationCountListeners =
+  new Set<ManagerNotificationCountListener>();
+
+export function subscribeToManagerNotificationCount(
+  listener: ManagerNotificationCountListener,
+): () => void {
+  managerNotificationCountListeners.add(listener);
+  return () => managerNotificationCountListeners.delete(listener);
+}
+
+export function publishManagerNotificationCount(unreadCount: number): void {
+  managerNotificationCountListeners.forEach((listener) => {
+    try {
+      listener(unreadCount);
+    } catch (error) {
+      console.warn("Unable to update the manager notification count.", error);
+    }
+  });
 }
 
 const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL?.trim().replace(/\/+$/, "");
@@ -203,17 +226,30 @@ function requireData<T>(data: T | undefined, message: string): T {
 const encode = (value: string) => encodeURIComponent(value);
 const sectionPath = (section: string) => `/${encode(section)}`;
 
+async function getManagerNotificationCacheIdentity(): Promise<string> {
+  const token = await authApi.getAccessToken();
+  if (!token) {
+    throw new Error(getFriendlyErrorMessage("Your login session is missing."));
+  }
+  return (await authApi.getCacheUserId()) || token;
+}
+
 async function getManagerNotificationCacheKey(
   page: number,
   limit: number,
   unreadOnly: boolean,
 ): Promise<string> {
-  const token = await authApi.getAccessToken();
-  if (!token) {
-    throw new Error(getFriendlyErrorMessage("Your login session is missing."));
-  }
-  const identity = (await authApi.getCacheUserId()) || token;
+  const identity = await getManagerNotificationCacheIdentity();
   return `customer:${getAccountCacheScope(identity)}:manager-notifications:${page}:${limit}:${unreadOnly}`;
+}
+
+async function invalidateManagerNotificationCaches(): Promise<void> {
+  try {
+    const identity = await getManagerNotificationCacheIdentity();
+    await clearAccountPersistentCache(identity, "manager-notifications:");
+  } catch (error) {
+    console.warn("Unable to invalidate the manager notifications cache.", error);
+  }
 }
 
 const storefrontSectionSlugs: Record<string, string> = {
@@ -434,8 +470,14 @@ export const managerProfileApi = {
     unreadOnly = false,
     forceRefresh = false,
   ): Promise<ManagerNotificationPage> {
+    const cacheKey = await getManagerNotificationCacheKey(
+      page,
+      limit,
+      unreadOnly,
+    );
+    if (forceRefresh) await invalidatePersistentCache(cacheKey);
     return getPersistentCache(
-      await getManagerNotificationCacheKey(page, limit, unreadOnly),
+      cacheKey,
       10_000,
       forceRefresh,
       async () => {
@@ -462,18 +504,22 @@ export const managerProfileApi = {
 
   async markNotificationRead(id: string): Promise<void> {
     await request("PATCH", `/notifications/${encode(id)}/read`);
+    await invalidateManagerNotificationCaches();
   },
 
   async markAllNotificationsRead(): Promise<void> {
     await request("PATCH", "/notifications/read-all");
+    await invalidateManagerNotificationCaches();
   },
 
   async deleteNotification(id: string): Promise<void> {
     await request("DELETE", `/notifications/${encode(id)}`);
+    await invalidateManagerNotificationCaches();
   },
 
   async deleteAllNotifications(): Promise<void> {
     await request("DELETE", "/operations/notifications/delete-all");
+    await invalidateManagerNotificationCaches();
   },
 
   async deleteAllFloorManagerNotifications(): Promise<void> {
