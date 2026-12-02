@@ -4,7 +4,11 @@ import * as SecureStore from "expo-secure-store";
 import { Platform } from "react-native";
 
 import { clearAccountPersistentCache } from "./persistent-cache";
-import { unregisterPushDeviceForUser } from "../push-notifications";
+import {
+  registerPushDeviceForUser,
+  sendLoginWelcomeNotification,
+  unregisterPushDeviceForUser,
+} from "../push-notifications";
 import { getFriendlyErrorMessage } from "../../utils/friendly-error";
 
 export interface AuthUser {
@@ -84,6 +88,12 @@ function notifyAuthSessionChanged(): void {
     } catch (error) {
       console.warn("Unable to apply the updated authentication session.", error);
     }
+  });
+}
+
+function registerPushDeviceAfterLogin(accessToken: string): void {
+  void registerPushDeviceForUser(accessToken).catch((error: unknown) => {
+    console.error("Unable to register this device for push notifications.", error);
   });
 }
 
@@ -329,6 +339,10 @@ export const authApi = {
       await setStoredToken(CACHE_USER_ID_KEY, data.user.id);
       await saveLastLoginPhone(phone);
       notifyAuthSessionChanged();
+      registerPushDeviceAfterLogin(data.accessToken);
+      void sendLoginWelcomeNotification().catch((error: unknown) => {
+        console.error("Unable to send the login welcome notification.", error);
+      });
     }
 
     return data;
@@ -365,6 +379,10 @@ export const authApi = {
     await deleteStoredToken(SIGNUP_TOKEN_KEY);
     await saveLastLoginPhone(data.user.phone);
     notifyAuthSessionChanged();
+    registerPushDeviceAfterLogin(data.accessToken);
+    void sendLoginWelcomeNotification().catch((error: unknown) => {
+      console.error("Unable to send the signup welcome notification.", error);
+    });
     return data;
   },
 

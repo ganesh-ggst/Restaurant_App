@@ -22,7 +22,7 @@ const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL?.trim().replace(/\/+$/, "")
 const REQUEST_TIMEOUT_MS = 15_000;
 
 async function request<T>(
-  method: "POST" | "PATCH" | "DELETE",
+  method: "POST" | "DELETE",
   path: string,
   accessToken: string,
   body?: Record<string, unknown>,
@@ -93,45 +93,65 @@ export async function registerPushDevice(
     offersEnabled: boolean;
   },
 ): Promise<PushDeviceRegistration> {
-  const data = await request<PushDeviceRegistration>(
-    "POST",
-    "/register",
-    accessToken,
-    device,
-  );
-  if (data.deviceId !== device.deviceId || typeof data.offersEnabled !== "boolean") {
-    throw new Error("The server returned invalid push device details.");
-  }
-  return data;
-}
+  const endpoint = `${API_BASE_URL ?? "(not configured)"}/api/notifications/devices/register`;
+  console.info("[Push notifications] Register request", {
+    endpoint,
+    deviceId: device.deviceId,
+    authorizationHeaderAttached: Boolean(accessToken),
+  });
 
-export async function updatePushDeviceOffers(
-  accessToken: string,
-  deviceId: string,
-  offersEnabled: boolean,
-): Promise<PushDeviceRegistration> {
-  const data = await request<PushDeviceRegistration>(
-    "PATCH",
-    `/${encodeURIComponent(deviceId)}/preferences`,
-    accessToken,
-    { offersEnabled },
-  );
-  if (data.deviceId !== deviceId || data.offersEnabled !== offersEnabled) {
-    throw new Error("The server returned invalid push preference details.");
+  try {
+    const data = await request<PushDeviceRegistration>(
+      "POST",
+      "/register",
+      accessToken,
+      device,
+    );
+    console.info("[Push notifications] Register response", {
+      deviceId: data.deviceId,
+      isActive: data.isActive,
+    });
+
+    if (
+      data.deviceId !== device.deviceId ||
+      typeof data.offersEnabled !== "boolean"
+    ) {
+      throw new Error("The server returned invalid push device details.");
+    }
+    return data;
+  } catch (error) {
+    console.error("[Push notifications] Register request failed", {
+      endpoint,
+      deviceId: device.deviceId,
+      authorizationHeaderAttached: Boolean(accessToken),
+      message: error instanceof Error ? error.message : "Unknown request error",
+    });
+    throw error;
   }
-  return data;
 }
 
 export async function unregisterPushDevice(
   accessToken: string,
   deviceId: string,
 ): Promise<void> {
-  const data = await request<{ deviceId: string; unregistered: boolean }>(
+  console.info("[Push notifications] Unregister request", {
+    deviceId,
+    authorizationHeaderAttached: Boolean(accessToken),
+  });
+
+  const data = await request<{ deviceId?: string; unregistered?: boolean }>(
     "DELETE",
     `/${encodeURIComponent(deviceId)}`,
     accessToken,
   );
-  if (data.deviceId !== deviceId || data.unregistered !== true) {
-    throw new Error("The server did not confirm push device unregistration.");
+  console.info("[Push notifications] Unregister response", {
+    deviceId: data.deviceId ?? null,
+    unregistered: data.unregistered ?? null,
+  });
+
+  if (data.unregistered !== true) {
+    throw new Error(
+      "You have been signed out, but we could not disconnect this device from notifications. Please try again later.",
+    );
   }
 }
