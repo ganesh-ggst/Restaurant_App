@@ -35,16 +35,31 @@ async function request<T>(
     );
   }
 
+  const url = `${API_BASE_URL}/api/notifications/devices${path}`;
+  console.info("[Push notifications] HTTP request starting", {
+    method,
+    url,
+    authorizationHeaderAttached: Boolean(accessToken),
+  });
+
   try {
     const response = await axios.request<ApiEnvelope<T>>({
       method,
-      url: `${API_BASE_URL}/api/notifications/devices${path}`,
+      url,
       data: body,
       timeout: REQUEST_TIMEOUT_MS,
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${accessToken}`,
       },
+    });
+
+    console.info("[Push notifications] HTTP response received", {
+      method,
+      url,
+      status: response.status,
+      success: response.data?.success ?? false,
+      message: response.data?.message,
     });
 
     if (!response.data?.success || response.data.data === undefined) {
@@ -56,6 +71,14 @@ async function request<T>(
     return response.data.data;
   } catch (error) {
     if (isAxiosError<ApiEnvelope<unknown>>(error)) {
+      console.error("[Push notifications] HTTP request failed", {
+        method,
+        url,
+        status: error.response?.status ?? null,
+        code: error.code ?? null,
+        authorizationHeaderAttached: Boolean(accessToken),
+      });
+
       const message = error.response?.data?.message;
       if (message) throw new Error(getFriendlyErrorMessage(message));
       if (error.response) {

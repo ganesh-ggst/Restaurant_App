@@ -92,6 +92,9 @@ function notifyAuthSessionChanged(): void {
 }
 
 function registerPushDeviceAfterLogin(accessToken: string): void {
+  console.info(
+    "[Push notifications] Login completed; starting device registration.",
+  );
   void registerPushDeviceForUser(accessToken).catch((error: unknown) => {
     console.error("Unable to register this device for push notifications.", error);
   });
