@@ -31,6 +31,7 @@ import {
   Image,
   Keyboard,
   KeyboardAvoidingView,
+  Linking,
   Modal,
   Platform,
   Pressable,
@@ -1199,12 +1200,22 @@ export default function HomeScreen() {
         throw new Error("Speech recognition is not available on this device.");
       }
 
-      const permission = await speechRecognitionModule.getPermissionsAsync();
+      const permission =
+        await speechRecognitionModule.requestPermissionsAsync();
       if (!permission.granted) {
-        Alert.alert(
-          "Speech Recognition Permission Required",
-          "Enable microphone and speech recognition in device settings to search by voice.",
-        );
+        if (!permission.canAskAgain) {
+          Alert.alert(
+            "Microphone Permission Required",
+            "Enable microphone access in device settings to search by voice.",
+            [
+              { text: "Cancel", style: "cancel" },
+              {
+                text: "Open Settings",
+                onPress: () => void Linking.openSettings(),
+              },
+            ],
+          );
+        }
         return;
       }
 

@@ -1,6 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import Constants from "expo-constants";
-import { AndroidImportance } from "expo-notifications";
 import * as Notifications from "expo-notifications";
 import * as SecureStore from "expo-secure-store";
 import { Platform } from "react-native";
@@ -8,24 +7,19 @@ import { Platform } from "react-native";
 import {
   registerPushDevice,
   unregisterPushDevice as unregisterDevice,
-  updatePushDeviceOffers,
   type PushDeviceRegistration,
 } from "./api/push-notifications";
 import { isExpoGo } from "./speech-recognition";
 
 const DEVICE_ID_KEY = "restaurant.pushNotifications.deviceId";
 const EXPO_PUSH_TOKEN_KEY = "restaurant.pushNotifications.expoPushToken";
-const OFFERS_ENABLED_KEY = "restaurant.pushNotifications.offersEnabled";
 const REGISTRATION_KEY = "restaurant.pushNotifications.registration";
+const WELCOME_NOTIFICATION_SHOWN_KEY =
+  "restaurant.pushNotifications.welcomeShown";
 
 let registrationRequest: Promise<PushDeviceRegistration | null> | null = null;
 let welcomeNotificationRequest: Promise<void> | null = null;
 let welcomeNotificationShown = false;
-
-export interface PushNotificationSettings {
-  offersEnabled: boolean;
-  registration: PushDeviceRegistration | null;
-}
 
 export interface PushPermissionResult {
   label: string;
@@ -33,7 +27,7 @@ export interface PushPermissionResult {
   error?: string;
 }
 
-function isPushSupported(): boolean {
+function isRemotePushSupported(): boolean {
   return Platform.OS !== "web" && !isExpoGo();
 }
 
@@ -75,13 +69,6 @@ export async function requestPushNotificationsPermission(): Promise<PushPermissi
   if (Platform.OS === "web") return { label, status: "notRequired" };
   if (isExpoGo()) return { label, status: "notRequired" };
 
-  if (Platform.OS === "android") {
-    await Notifications.setNotificationChannelAsync("default", {
-      name: "General",
-      importance: AndroidImportance.DEFAULT,
-    });
-  }
-
   let permission = await Notifications.getPermissionsAsync();
   if (!permission.granted) {
     permission = await Notifications.requestPermissionsAsync();
@@ -91,22 +78,44 @@ export async function requestPushNotificationsPermission(): Promise<PushPermissi
   return { label, status: "granted" };
 }
 
+export async function sendLoginWelcomeNotification(): Promise<void> {
+  if (Platform.OS === "web") return;
+
+  const permission = await Notifications.getPermissionsAsync();
+  if (!permission.granted) return;
+
+  await Notifications.scheduleNotificationAsync({
+    content: {
+      title: "Welcome to Green Spice!",
+      body: "You're signed in. Explore today's menu, offers, and updates.",
+      data: { type: "welcome" },
+    },
+    trigger: null,
+  });
+}
+
 export async function showWelcomeNotification(): Promise<void> {
-  if (!isPushSupported() || welcomeNotificationShown) return;
+  if (Platform.OS === "web" || welcomeNotificationShown) return;
   if (welcomeNotificationRequest) return welcomeNotificationRequest;
 
   welcomeNotificationRequest = (async () => {
+    if ((await AsyncStorage.getItem(WELCOME_NOTIFICATION_SHOWN_KEY)) === "true") {
+      welcomeNotificationShown = true;
+      return;
+    }
+
     const permission = await Notifications.getPermissionsAsync();
     if (!permission.granted) return;
 
     await Notifications.scheduleNotificationAsync({
       content: {
-        title: "Welcome back to Green Spice!",
+        title: "Welcome to Green Spice!",
         body: "Discover today's offers and stay up to date with your orders.",
         data: { type: "welcome" },
       },
       trigger: null,
     });
+    await AsyncStorage.setItem(WELCOME_NOTIFICATION_SHOWN_KEY, "true");
     welcomeNotificationShown = true;
   })();
 
@@ -120,29 +129,36 @@ export async function showWelcomeNotification(): Promise<void> {
 export async function registerPushDeviceForUser(
   accessToken: string,
 ): Promise<PushDeviceRegistration | null> {
-  if (!isPushSupported()) return null;
+  if (!isRemotePushSupported()) {
+    if (Platform.OS !== "web") {
+      console.info(
+        "[Push notifications] Remote device registration is unavailable in Expo Go.",
+      );
+    }
+    return null;
+  }
   if (registrationRequest) return registrationRequest;
 
   registrationRequest = (async () => {
     const permission = await Notifications.getPermissionsAsync();
-    if (!permission.granted) return null;
+    if (!permission.granted) {
+      console.info(
+        "[Push notifications] Device registration skipped because notification permission is not granted.",
+      );
+      return null;
+    }
 
     const deviceId = await getDeviceId();
     const expoPushToken = await getExpoPushToken();
-    const offersEnabled =
-      (await AsyncStorage.getItem(OFFERS_ENABLED_KEY)) === "true";
     const registration = await registerPushDevice(accessToken, {
       deviceId,
       expoPushToken,
       platform: Platform.OS,
       deviceName: Platform.OS === "android" ? "Android device" : "iOS device",
-      offersEnabled,
+      offersEnabled: true,
     });
 
-    await AsyncStorage.multiSet([
-      [OFFERS_ENABLED_KEY, String(registration.offersEnabled)],
-      [REGISTRATION_KEY, JSON.stringify(registration)],
-    ]);
+    await AsyncStorage.setItem(REGISTRATION_KEY, JSON.stringify(registration));
     return registration;
   })();
 
@@ -151,60 +167,6 @@ export async function registerPushDeviceForUser(
   } finally {
     registrationRequest = null;
   }
-}
-
-export async function getPushNotificationSettings(): Promise<PushNotificationSettings> {
-  const [offersEnabled, registrationJson] = await Promise.all([
-    AsyncStorage.getItem(OFFERS_ENABLED_KEY),
-    AsyncStorage.getItem(REGISTRATION_KEY),
-  ]);
-  let registration: PushDeviceRegistration | null = null;
-
-  if (registrationJson) {
-    try {
-      registration = JSON.parse(registrationJson) as PushDeviceRegistration;
-    } catch (error) {
-      console.warn("Unable to read the saved push device registration.", error);
-      await AsyncStorage.removeItem(REGISTRATION_KEY);
-    }
-  }
-
-  return { offersEnabled: offersEnabled === "true", registration };
-}
-
-export async function setPushOffersEnabled(
-  accessToken: string,
-  offersEnabled: boolean,
-): Promise<PushDeviceRegistration> {
-  if (!isPushSupported()) {
-    throw new Error("Offer push preferences require an installed app build.");
-  }
-
-  const [permission, savedRegistration] = await Promise.all([
-    Notifications.getPermissionsAsync(),
-    AsyncStorage.getItem(REGISTRATION_KEY),
-  ]);
-  if (!permission.granted) {
-    throw new Error("Enable notifications on this device to change offer preferences.");
-  }
-  if (!savedRegistration) {
-    const registration = await registerPushDeviceForUser(accessToken);
-    if (!registration) {
-      throw new Error("This device is not registered for push notifications.");
-    }
-  }
-
-  const deviceId = await getDeviceId();
-  const registration = await updatePushDeviceOffers(
-    accessToken,
-    deviceId,
-    offersEnabled,
-  );
-  await AsyncStorage.multiSet([
-    [OFFERS_ENABLED_KEY, String(registration.offersEnabled)],
-    [REGISTRATION_KEY, JSON.stringify(registration)],
-  ]);
-  return registration;
 }
 
 export async function unregisterPushDeviceForUser(

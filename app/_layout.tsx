@@ -40,9 +40,9 @@ export default function RootLayout() {
     const registerDevice = async () => {
       try {
         const accessToken = await authApi.getAccessToken();
-        if (active && accessToken) {
-          await registerPushDeviceForUser(accessToken);
-        }
+        if (!active || !accessToken) return;
+
+        await registerPushDeviceForUser(accessToken);
       } catch (error) {
         console.error("Unable to register this device for push notifications.", error);
       }
@@ -67,12 +67,6 @@ export default function RootLayout() {
   }, []);
 
   useEffect(() => {
-    void showWelcomeNotification().catch((error: unknown) => {
-      console.error("Unable to show the welcome notification.", error);
-    });
-  }, []);
-
-  useEffect(() => {
     const notifications = getNotificationsModule();
     if (!notifications || isExpoGo()) return;
 
@@ -83,6 +77,12 @@ export default function RootLayout() {
         shouldShowBanner: true,
         shouldShowList: true,
       }),
+    });
+  }, []);
+
+  useEffect(() => {
+    void showWelcomeNotification().catch((error: unknown) => {
+      console.error("Unable to show the first-launch welcome notification.", error);
     });
   }, []);
 
