@@ -1,4 +1,4 @@
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
@@ -14,6 +14,10 @@ import type {
   DeliverySpeed,
 } from "../../services/api/customer";
 import { useOrderMode } from "../../contexts/HomeContext";
+import {
+  getDeliveryBranchDistanceKm,
+  MAX_DELIVERY_DISTANCE_KM,
+} from "../../utils/delivery-branch";
 
 function getCartContext(
   mode: string,
@@ -40,11 +44,13 @@ function getEntityId(value: any): string | null {
 
 export default function DeliveryCartScreen() {
   const router = useRouter();
+  const { chooseAddress } = useLocalSearchParams<{ chooseAddress?: string }>();
   const insets = useSafeAreaInsets();
   const theme = useAppTheme();
   const {
     mode,
     isGuest,
+    refreshHomeData,
     refreshCatalogData,
     clearLocalGuestCart,
     activeCart,
@@ -70,12 +76,18 @@ export default function DeliveryCartScreen() {
   } = useOrderMode();
   const isOrderPlaced = useRef(false);
   const hasFocusedCart = useRef(false);
+  const hasHandledAddressPrompt = useRef(false);
+  const [isAddressPickerOpen, setIsAddressPickerOpen] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [crossSellItems, setCrossSellItems] = useState<any[]>([]);
   const [knownCrossSellItems, setKnownCrossSellItems] = useState<any[]>([]);
   const [selectedDeliverySpeedByBranch, setSelectedDeliverySpeedByBranch] =
     useState<Record<string, DeliverySpeed>>({});
   const refreshCurrentCatalogAndCart = useCallback(async () => {
+    if (activeCart.some((item: any) => item.localOnly === true)) {
+      await refreshHomeData();
+      return;
+    }
     await refreshCatalogData();
     if (
       isGuest ||
@@ -86,10 +98,12 @@ export default function DeliveryCartScreen() {
     }
     await reloadCart(activeBranch.id);
   }, [
+    activeCart,
     activeAddress?.id,
     activeBranch,
     isGuest,
     mode,
+    refreshHomeData,
     refreshCatalogData,
     reloadCart,
   ]);
@@ -119,6 +133,31 @@ export default function DeliveryCartScreen() {
     }
   }, [activeCart.length, cartLoaded, router]);
 
+  useEffect(() => {
+    if (
+      chooseAddress !== "true" ||
+      hasHandledAddressPrompt.current ||
+      !cartLoaded
+    ) {
+      return;
+    }
+
+    hasHandledAddressPrompt.current = true;
+    if (addresses.length > 0) {
+      setIsAddressPickerOpen(true);
+      return;
+    }
+
+    router.replace({
+      pathname: "/(home)/(tabs)/profile/address-form",
+      params: {
+        source: "current",
+        continueToCart: "true",
+        cartMode: mode,
+      },
+    });
+  }, [addresses.length, cartLoaded, chooseAddress, mode, router]);
+
   const openAddressSetup = useCallback(() => {
     if (addresses.length > 0) {
       router.push("/(home)/(tabs)/profile/addresses");
@@ -144,32 +183,101 @@ export default function DeliveryCartScreen() {
   );
 
   const handleCheckout = useCallback(
-    async (offerCode?: string) => {
+    async (
+      offerCode?: string,
+      selectedDeliveryAddress?: typeof activeAddress,
+    ) => {
       if (isGuest) {
         return previewCheckout(offerCode);
       }
-      if (mode === "Delivery" && !activeAddress?.id) {
-        Alert.alert(
-          "Delivery address needed",
-          "Please add a delivery address before continuing.",
-          [
-            {
-              text: "Go back",
-              style: "cancel",
-            },
-            { text: "Add address", onPress: openAddressSetup },
-          ],
+      let deliveryAddressId: string | undefined;
+      if (mode === "Delivery") {
+        const deliveryAddress =
+          addresses.length === 1
+            ? addresses[0]
+            : selectedDeliveryAddress || activeAddress;
+        deliveryAddressId = deliveryAddress?.id || undefined;
+        if (!deliveryAddressId) {
+          if (addresses.length > 1) {
+            setIsAddressPickerOpen(true);
+            return null;
+          }
+          Alert.alert(
+            "Delivery address needed",
+            "Please add a delivery address before continuing.",
+            [
+              {
+                text: "Go back",
+                style: "cancel",
+              },
+              { text: "Add address", onPress: openAddressSetup },
+            ],
+          );
+          return null;
+        }
+
+        if (deliveryAddress && activeAddress?.id !== deliveryAddressId) {
+          setActiveAddress(deliveryAddress);
+        }
+
+        if (!activeBranch?.id) {
+          throw new Error("Choose a restaurant branch before checkout.");
+        }
+        const distanceKm = getDeliveryBranchDistanceKm(
+          activeBranch,
+          deliveryAddress,
         );
-        return null;
+        if (distanceKm === null) {
+          Alert.alert(
+            "We couldn't check this address",
+            "Please update its location or choose another address so we can confirm delivery is available.",
+            [
+              {
+                text: "Manage addresses",
+                onPress: openAddressSetup,
+              },
+              { text: "Not now", style: "cancel" },
+            ],
+          );
+          return null;
+        }
+        if (distanceKm > MAX_DELIVERY_DISTANCE_KM) {
+          Alert.alert(
+            "Sorry, we can't deliver there yet",
+            `We deliver within ${MAX_DELIVERY_DISTANCE_KM} km of this restaurant. Please choose another address or add a closer one.`,
+            [
+              {
+                text: addresses.length > 1 ? "Choose another" : "Manage addresses",
+                onPress: () => {
+                  if (addresses.length > 1) {
+                    setIsAddressPickerOpen(true);
+                  } else {
+                    openAddressSetup();
+                  }
+                },
+              },
+              { text: "Not now", style: "cancel" },
+            ],
+          );
+          return null;
+        }
       }
-      return previewCheckout(offerCode);
+      if (activeCart.some((item: any) => item.localOnly === true)) {
+        await refreshHomeData();
+      }
+      return previewCheckout(offerCode, deliveryAddressId);
     },
     [
-      activeAddress?.id,
+      activeAddress,
+      activeBranch,
+      activeCart,
+      addresses,
       isGuest,
       mode,
       openAddressSetup,
       previewCheckout,
+      refreshHomeData,
+      setActiveAddress,
     ],
   );
 
@@ -199,7 +307,7 @@ export default function DeliveryCartScreen() {
     if (isRefreshing) return;
     setIsRefreshing(true);
     try {
-      await refreshCurrentCatalogAndCart();
+      await refreshHomeData();
     } catch (error) {
       console.warn("Unable to refresh the delivery cart.", error);
     } finally {
@@ -397,6 +505,9 @@ export default function DeliveryCartScreen() {
       }
       orderMode={mode}
       activeBranch={activeBranch}
+      isGuest={isGuest}
+      isAddressPickerOpen={isAddressPickerOpen}
+      onAddressPickerClose={() => setIsAddressPickerOpen(false)}
       addresses={addresses}
       branches={branches}
       offers={offers}

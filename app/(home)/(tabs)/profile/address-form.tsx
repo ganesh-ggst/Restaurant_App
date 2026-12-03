@@ -4,6 +4,7 @@ import * as Location from "expo-location";
 import { LocateFixed, MapPin } from "lucide-react-native";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  Alert,
   ActivityIndicator,
   Pressable,
   Text,
@@ -60,6 +61,10 @@ function emptyAddress(): AddressInput {
   };
 }
 
+function normalizeAddressLabel(label: string): string {
+  return label.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
 function ReadOnlyAddressField({
   label,
   value,
@@ -105,9 +110,11 @@ export default function AddressFormScreen() {
     activeAddress,
     setActiveAddress,
   } = useOrderMode();
-  const { id, source } = useLocalSearchParams<{
+  const { id, source, continueToCart, cartMode } = useLocalSearchParams<{
     id?: string;
     source?: "current" | "map";
+    continueToCart?: string;
+    cartMode?: string;
   }>();
   const [form, setForm] = useState<AddressInput>(emptyAddress);
   const [loading, setLoading] = useState(Boolean(id));
@@ -322,6 +329,27 @@ export default function AddressFormScreen() {
     setSaving(true);
     setError("");
     try {
+      const currentAddressId = id || savedCoordinateAddressId;
+      const existingAddresses = await api.getAddresses(true);
+      const duplicateAddress = existingAddresses.find(
+        (address) =>
+          address._id !== currentAddressId &&
+          normalizeAddressLabel(address.label) ===
+            normalizeAddressLabel(label),
+      );
+      if (duplicateAddress) {
+        setFieldErrors((current) => ({
+          ...current,
+          label: "This label is already used.",
+        }));
+        Alert.alert(
+          "Address label already used",
+          `"${duplicateAddress.label}" is already assigned to another address. Please choose a different label.`,
+          [{ text: "Got it" }],
+        );
+        return;
+      }
+
       const editableFields: Partial<AddressInput> = {
         label,
         line1,
@@ -404,7 +432,17 @@ export default function AddressFormScreen() {
       if (!id || activeAddress?.id === savedAddressId) {
         setActiveAddress(savedAddress);
       }
-      router.back();
+      if (continueToCart === "true") {
+        router.replace({
+          pathname: "/(home)/delivery-cart",
+          params: {
+            isGuest: "false",
+            cartMode: cartMode || "Delivery",
+          },
+        });
+      } else {
+        router.back();
+      }
     } catch (saveError) {
       setError(
         saveError instanceof Error

@@ -101,18 +101,52 @@ export default function VerifyOtpScreen() {
           const isCustomerDestination = destination === "/(home)/(tabs)";
           const returnToCart =
             continueToCart === "true" && isCustomerDestination;
-          const navigateToDestination = () =>
+          const navigateToDestination = async () => {
+            if (returnToCart) {
+              let hasSavedAddresses = true;
+              try {
+                hasSavedAddresses = (await api.getAddresses(true)).length > 0;
+              } catch (addressError) {
+                console.warn(
+                  "Unable to check saved addresses before returning to the cart.",
+                  addressError,
+                );
+              }
+
+              if (!hasSavedAddresses) {
+                router.replace({
+                  pathname: "/(home)/(tabs)/profile/address-form",
+                  params: {
+                    source: "current",
+                    continueToCart: "true",
+                    ...(cartMode ? { cartMode } : {}),
+                    ...(branchId ? { branchId } : {}),
+                  },
+                });
+                return;
+              }
+
+              router.replace({
+                pathname: "/(home)/delivery-cart",
+                params: {
+                  isGuest: "false",
+                  chooseAddress: "true",
+                  ...(cartMode ? { cartMode } : {}),
+                  ...(branchId ? { branchId } : {}),
+                },
+              });
+              return;
+            }
+
             router.replace({
-              pathname: returnToCart
-                ? "/(home)/delivery-cart"
-                : destination,
+              pathname: destination,
               params: {
                 phone: normalizedPhone,
                 ...(branchId ? { branchId } : {}),
                 ...(isCustomerDestination ? { isGuest: "false" } : {}),
-                ...(returnToCart && cartMode ? { cartMode } : {}),
               },
             });
+          };
 
           if (
             favoriteItemId &&

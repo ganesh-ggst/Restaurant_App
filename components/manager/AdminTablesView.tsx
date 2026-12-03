@@ -305,13 +305,13 @@ export default function AdminTablesView() {
     setDownloadingQrId(table.id);
 
     try {
-      const permission = await MediaLibrary.getPermissionsAsync(true, [
-        "photo",
-      ]);
+      const permission = await MediaLibrary.requestPermissionsAsync(true);
       if (!permission.granted) {
         Alert.alert(
           "Permission needed",
-          "Enable photo access in device settings to save the QR code image.",
+          permission.canAskAgain
+            ? "Allow photo saving to save the QR code image."
+            : "Enable photo saving in device settings to save the QR code image.",
         );
         return;
       }

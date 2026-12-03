@@ -61,6 +61,8 @@ interface ProfileLink {
   route?: Href;
   icon: typeof UserRound;
   onPress?: () => void;
+  disabled?: boolean;
+  destructive?: boolean;
 }
 
 export default function ProfileScreen() {
@@ -71,6 +73,7 @@ export default function ProfileScreen() {
   const { user, error, reloadProfile, clearUser } = useProfile();
   const [showThemeModal, setShowThemeModal] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [deletingAccount, setDeletingAccount] = useState(false);
   const [failedAvatarUrl, setFailedAvatarUrl] = useState("");
   const profileScrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
   const {
@@ -203,9 +206,18 @@ export default function ProfileScreen() {
         onPress: () => handleComingSoon("Privacy Policy"),
       },
     ],
+    [
+      {
+        title: deletingAccount ? "Deleting Account..." : "Delete Account",
+        icon: Trash2,
+        onPress: () => handleDeleteAccount(),
+        disabled: deletingAccount,
+        destructive: true,
+      },
+    ],
   ];
   const visibleSettingsGroups = isGuestUser
-    ? settingsGroups.slice(1)
+    ? settingsGroups.slice(1, -1)
     : settingsGroups;
 
   const handleSignUp = async () => {
@@ -247,6 +259,41 @@ export default function ProfileScreen() {
         },
       },
     ]);
+  };
+
+  const handleDeleteAccount = () => {
+    if (deletingAccount) return;
+
+    Alert.alert(
+      "Delete Account?",
+      "This permanently deletes your account and associated data. This action cannot be undone.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete Account",
+          style: "destructive",
+          onPress: () => {
+            void (async () => {
+              setDeletingAccount(true);
+              try {
+                await api.deleteMyAccount();
+                clearUser();
+                router.replace("/(auth)/login");
+              } catch (deleteError) {
+                Alert.alert(
+                  "Unable to Delete Account",
+                  deleteError instanceof Error
+                    ? deleteError.message
+                    : "Please try again.",
+                );
+              } finally {
+                setDeletingAccount(false);
+              }
+            })();
+          },
+        },
+      ],
+    );
   };
 
   const displayName = user
@@ -406,27 +453,50 @@ export default function ProfileScreen() {
             className="mx-5 mb-6 rounded-3xl border px-4 py-2"
             style={{ backgroundColor: theme.card, borderColor: theme.border }}
           >
-            {group.map(({ title, route, icon: Icon, onPress }, index) => (
-              <Pressable
-                key={title}
-                onPress={() => (route ? router.push(route) : onPress?.())}
-                className={`flex-row items-center justify-between py-4 ${
-                  index < group.length - 1 ? "border-b" : ""
-                }`}
-                style={{ borderBottomColor: theme.border }}
-              >
-                <View className="flex-row items-center gap-4">
-                  <Icon size={22} color={theme.primary} strokeWidth={2} />
-                  <Text
-                    className="text-base font-semibold"
-                    style={{ color: theme.text }}
-                  >
-                    {title}
-                  </Text>
-                </View>
-                <ChevronRight size={20} color={theme.muted} strokeWidth={2} />
-              </Pressable>
-            ))}
+            {group.map(
+              (
+                {
+                  title,
+                  route,
+                  icon: Icon,
+                  onPress,
+                  disabled,
+                  destructive,
+                },
+                index,
+              ) => (
+                <Pressable
+                  key={title}
+                  onPress={() => (route ? router.push(route) : onPress?.())}
+                  disabled={disabled}
+                  className={`flex-row items-center justify-between py-4 ${
+                    index < group.length - 1 ? "border-b" : ""
+                  }`}
+                  style={{ borderBottomColor: theme.border }}
+                >
+                  <View className="flex-row items-center gap-4">
+                    <Icon
+                      size={22}
+                      color={destructive ? theme.danger : theme.primary}
+                      strokeWidth={2}
+                    />
+                    <Text
+                      className="text-base font-semibold"
+                      style={{
+                        color: destructive ? theme.danger : theme.text,
+                      }}
+                    >
+                      {title}
+                    </Text>
+                  </View>
+                  <ChevronRight
+                    size={20}
+                    color={destructive ? theme.danger : theme.muted}
+                    strokeWidth={2}
+                  />
+                </Pressable>
+              ),
+            )}
           </View>
         ))}
 

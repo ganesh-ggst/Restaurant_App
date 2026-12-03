@@ -276,11 +276,26 @@ export default function HomeScreen() {
     return items;
   }, [activeCart]);
 
-  const [isVegOnly, setIsVegOnly] = useState(false);
+  const [foodTypeFilter, setFoodTypeFilter] = useState<
+    "veg" | "non_veg" | null
+  >(null);
+  const isVegOnly = foodTypeFilter === "veg";
+  const isNonVegOnly = foodTypeFilter === "non_veg";
   const handleVegFilterChange = useCallback(
-    (value: boolean) => setIsVegOnly(value),
-    [setIsVegOnly],
+    (value: boolean) => setFoodTypeFilter(value ? "veg" : null),
+    [],
   );
+  const handleNonVegFilterChange = useCallback(
+    (value: boolean) => setFoodTypeFilter(value ? "non_veg" : null),
+    [],
+  );
+  const [minRatingFilter, setMinRatingFilter] = useState<
+    3 | 4 | 5 | null
+  >(null);
+  const [ratingFilteredMenuItemIds, setRatingFilteredMenuItemIds] = useState<
+    { key: string; ids: Set<string> } | null
+  >(null);
+  const ratingFilterRequestId = useRef(0);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchInputRevision, setSearchInputRevision] = useState(0);
   const [isListening, setIsListening] = useState(false);
@@ -349,6 +364,72 @@ export default function HomeScreen() {
 
   const selectedBranchId = activeBranch?.id;
   const isSelectedBranchOnline = branchesLoaded && isBranchOnline(activeBranch);
+  const ratingFilterKey = JSON.stringify([
+    activeBranch?.id ?? "",
+    orderMode,
+    orderMode === "Delivery" ? activeAddress?.id ?? "" : "",
+    foodTypeFilter ?? "",
+    minRatingFilter,
+  ]);
+  useEffect(() => {
+    const requestId = ++ratingFilterRequestId.current;
+    if (
+      minRatingFilter === null ||
+      !activeBranch?.id ||
+      !isSelectedBranchOnline
+    ) {
+      return;
+    }
+
+    const fulfillmentType =
+      orderMode === "Delivery"
+        ? "delivery"
+        : orderMode === "Takeaway"
+          ? "takeaway"
+          : "dine-in";
+    void api
+      .getMenuItems({
+        branchId: activeBranch.id,
+        address: orderMode === "Delivery" ? activeAddress?.id : undefined,
+        fulfillmentType,
+        foodType: foodTypeFilter ?? undefined,
+        minRating: minRatingFilter,
+        stock: "all",
+      })
+      .then((items) => {
+        if (requestId !== ratingFilterRequestId.current) return;
+        setRatingFilteredMenuItemIds(
+          {
+            key: ratingFilterKey,
+            ids: new Set(items.map((item) => String(item._id))),
+          },
+        );
+      })
+      .catch((error: unknown) => {
+        if (requestId !== ratingFilterRequestId.current) return;
+        Alert.alert(
+          "Rating filter unavailable",
+          getFriendlyErrorMessage(
+            error,
+            "We couldn't apply the rating filter. Please try again.",
+          ),
+        );
+      });
+
+    return () => {
+      if (requestId === ratingFilterRequestId.current) {
+        ratingFilterRequestId.current += 1;
+      }
+    };
+  }, [
+    activeAddress?.id,
+    activeBranch?.id,
+    foodTypeFilter,
+    minRatingFilter,
+    isSelectedBranchOnline,
+    orderMode,
+    ratingFilterKey,
+  ]);
   const nearbyOpenBranches = useMemo(
     () => {
       const onlineBranches = branches.filter(isBranchOnline);
@@ -1293,20 +1374,50 @@ export default function HomeScreen() {
     () => branchMenuItems.filter((item) => item.isVeg),
     [branchMenuItems],
   );
-  const hasActiveMenuFilters = hasTextSearch || voiceResultIds !== null;
+  const nonVegMenuItems = useMemo(
+    () =>
+      branchMenuItems.filter((item) => {
+        const foodType = item.foodType?.trim().toLowerCase();
+        return foodType === "non_veg" || foodType === "non-veg";
+      }),
+    [branchMenuItems],
+  );
+  const hasActiveMenuFilters =
+    hasTextSearch || voiceResultIds !== null || minRatingFilter !== null;
+  const matchingRatingFilteredMenuItemIds =
+    ratingFilteredMenuItemIds?.key === ratingFilterKey
+      ? ratingFilteredMenuItemIds.ids
+      : null;
   const filteredItems = useMemo(() => {
     if (!isSelectedBranchOnline) return [];
 
     const voiceResultIdSet = voiceResultIds
       ? new Set(voiceResultIds.map(String))
       : null;
-    const sourceItems = isVegOnly ? vegMenuItems : branchMenuItems;
+    const sourceItems = isVegOnly
+      ? vegMenuItems
+      : isNonVegOnly
+        ? nonVegMenuItems
+        : branchMenuItems;
 
-    if (searchQueryWords.length === 0 && !voiceResultIdSet) {
+    if (
+      searchQueryWords.length === 0 &&
+      !voiceResultIdSet &&
+      minRatingFilter === null
+    ) {
       return sourceItems;
     }
 
     return sourceItems.filter((item) => {
+      if (minRatingFilter !== null) {
+        if (matchingRatingFilteredMenuItemIds !== null) {
+          if (!matchingRatingFilteredMenuItemIds.has(String(item.id))) {
+            return false;
+          }
+        } else if ((item.ratingAverage ?? 0) < minRatingFilter) {
+          return false;
+        }
+      }
       if (voiceResultIdSet && !voiceResultIdSet.has(String(item.id))) {
         return false;
       }
@@ -1324,8 +1435,12 @@ export default function HomeScreen() {
     });
   }, [
     branchMenuItems,
+    minRatingFilter,
+    isNonVegOnly,
     isSelectedBranchOnline,
     isVegOnly,
+    nonVegMenuItems,
+    matchingRatingFilteredMenuItemIds,
     searchQueryWords,
     searchWordsByMenuItemId,
     vegMenuItems,
@@ -1340,6 +1455,11 @@ export default function HomeScreen() {
   const vegMenuRows = useMemo(
     () => (isSelectedBranchOnline ? buildHomeFeedRows(vegMenuItems) : []),
     [isSelectedBranchOnline, vegMenuItems],
+  );
+  const nonVegMenuRows = useMemo(
+    () =>
+      isSelectedBranchOnline ? buildHomeFeedRows(nonVegMenuItems) : [],
+    [isSelectedBranchOnline, nonVegMenuItems],
   );
   const filteredMenuRows = useMemo(
     () =>
@@ -1358,7 +1478,9 @@ export default function HomeScreen() {
     ? filteredMenuRows
     : isVegOnly
       ? vegMenuRows
-      : allMenuRows;
+      : isNonVegOnly
+        ? nonVegMenuRows
+        : allMenuRows;
   const homeFeedData = useMemo<HomeFeedRow[]>(
     () =>
       isHomeContentLoading
@@ -1554,16 +1676,24 @@ export default function HomeScreen() {
       ? "Menu temporarily unavailable"
       : searchQuery
         ? "No matching dishes found"
+        : minRatingFilter !== null
+          ? "No menu items match the selected filters"
         : isVegOnly
           ? "No vegetarian items available"
-          : "No menu items available";
+          : isNonVegOnly
+            ? "No non-vegetarian items available"
+            : "No menu items available";
     const description = menuItemsLoadError
       ? "We're having trouble loading this menu right now. Please try again later."
       : searchQuery
         ? `We couldn't find anything matching "${searchQuery.trim()}". Try another search.`
+        : minRatingFilter !== null
+          ? "Try turning off one or more filters to see more menu items."
         : isVegOnly
           ? "This branch has no vegetarian items available right now."
-          : "This branch has no menu items available right now. Please check back later.";
+          : isNonVegOnly
+            ? "This branch has no non-vegetarian items available right now."
+            : "This branch has no menu items available right now. Please check back later.";
 
     return (
       <View className="items-center justify-center py-16 px-6">
@@ -1583,6 +1713,8 @@ export default function HomeScreen() {
     );
   }, [
     isSelectedBranchOnline,
+    isNonVegOnly,
+    minRatingFilter,
     isVegOnly,
     menuItemsLoadedForBranchId,
     menuItemsLoadError,
@@ -1982,6 +2114,10 @@ export default function HomeScreen() {
               handleVoiceSearch={handleVoiceSearch}
               isVegOnly={isVegOnly}
               onVegFilterChange={handleVegFilterChange}
+              isNonVegOnly={isNonVegOnly}
+              onNonVegFilterChange={handleNonVegFilterChange}
+              minRatingFilter={minRatingFilter}
+              onMinRatingFilterChange={setMinRatingFilter}
               categories={branchCategories}
               hasSpotlightItems={listData.length > 0}
               offersCarousel={offersCarousel}

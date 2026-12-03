@@ -419,6 +419,14 @@ export const profileApi = {
     return profileApi.getMyProfile();
   },
 
+  async deleteMyAccount(): Promise<void> {
+    await request("DELETE", "/users/me/delete-account");
+    cachedUserProfile = null;
+    cachedUserProfileToken = null;
+    userProfileRequest = null;
+    await authApi.clearLocalSession();
+  },
+
   async uploadMyAvatar(
     uri: string,
     fileName: string,
