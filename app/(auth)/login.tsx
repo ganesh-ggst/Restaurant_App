@@ -41,6 +41,10 @@ import {
   authScreenMediaApi,
   type ActiveAuthScreenMedia,
 } from "../../services/api/auth-screen-media";
+import {
+  hasUsedGuestSkip,
+  markGuestSkipUsed,
+} from "../../services/guest-access";
 
 function LoginScreenVideo({
   uri,
@@ -90,6 +94,8 @@ export default function LoginScreen() {
   const [phone, setPhone] = useState("");
   const [savedLoginPhones, setSavedLoginPhones] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
+  const [skipAvailable, setSkipAvailable] = useState(false);
+  const [skipping, setSkipping] = useState(false);
   const [error, setError] = useState<string>("");
   const [termsVisible, setTermsVisible] = useState(false);
   const [savedNumbersVisible, setSavedNumbersVisible] = useState(false);
@@ -110,6 +116,28 @@ export default function LoginScreen() {
   const heroHeight = keyboardVisible
     ? Math.max(88, Math.min(156, windowHeight * 0.16, imageWidth / 1.7))
     : Math.max(150, Math.min(300, windowHeight * 0.28, imageWidth / 1.5));
+
+  useEffect(() => {
+    let isCurrent = true;
+
+    void hasUsedGuestSkip()
+      .then((skipUsed) => {
+        if (isCurrent) setSkipAvailable(!skipUsed);
+      })
+      .catch((storageError: unknown) => {
+        if (isCurrent) {
+          setError(
+            storageError instanceof Error
+              ? storageError.message
+              : "Unable to check guest access on this device.",
+          );
+        }
+      });
+
+    return () => {
+      isCurrent = false;
+    };
+  }, []);
 
   const validatePhone = (num: string) => {
     const regex = /^[6-9]\d{9}$/;
@@ -305,11 +333,21 @@ export default function LoginScreen() {
   };
 
   const handleSkip = async () => {
+    if (!skipAvailable || skipping) return;
+
+    setSkipping(true);
+    setError("");
     try {
+      await markGuestSkipUsed();
+      setSkipAvailable(false);
       await api.clearLocalSession();
       router.replace({
-        pathname: "/(home)/(tabs)",
-        params: { isGuest: "true" },
+        pathname: "/splash",
+        params: {
+          destination: "/(home)/(tabs)",
+          isGuest: "true",
+          ...(branchId ? { branchId } : {}),
+        },
       });
     } catch (sessionError) {
       setError(
@@ -317,6 +355,7 @@ export default function LoginScreen() {
           ? sessionError.message
           : "Unable to start a guest session.",
       );
+      setSkipping(false);
     }
   };
 
@@ -697,17 +736,23 @@ export default function LoginScreen() {
                 />
               </Card>
 
-              <Pressable
-                onPress={handleSkip}
-                className="mt-2 py-2 self-center px-4"
-              >
-                <Text
-                  className="text-lg font-semibold"
-                  style={{ color: theme.muted }}
+              {skipAvailable ? (
+                <Pressable
+                  onPress={() => void handleSkip()}
+                  disabled={skipping}
+                  className="mt-2 py-2 self-center px-4"
                 >
-                  Skip for now <Text style={{ color: theme.primary }}>→</Text>
-                </Text>
-              </Pressable>
+                  <Text
+                    className="text-lg font-semibold"
+                    style={{ color: theme.muted }}
+                  >
+                    {skipping ? "Starting..." : "Skip for now"}
+                    {!skipping ? (
+                      <Text style={{ color: theme.primary }}> →</Text>
+                    ) : null}
+                  </Text>
+                </Pressable>
+              ) : null}
 
               {keyboardVisible ? (
                 <View className="mt-0.5">{legalNotice}</View>

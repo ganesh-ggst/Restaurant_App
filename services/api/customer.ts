@@ -355,6 +355,7 @@ export interface CustomerMenuItemsQuery {
   search?: string;
   categoryId?: string;
   foodType?: string;
+  minRating?: number;
   isBestseller?: boolean;
   isHot?: boolean;
 }
@@ -925,6 +926,9 @@ export const customerApi = {
     if (filters.search?.trim()) query.set("search", filters.search.trim());
     if (filters.categoryId) query.set("categoryId", filters.categoryId);
     if (filters.foodType) query.set("foodType", filters.foodType);
+    if (filters.minRating !== undefined) {
+      query.set("minRating", String(filters.minRating));
+    }
     if (filters.stock) query.set("stock", filters.stock);
     if (filters.isBestseller !== undefined) {
       query.set("isBestseller", String(filters.isBestseller));

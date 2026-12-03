@@ -2186,12 +2186,18 @@ export default function HomeLayout() {
     await reloadCart(branchId);
   };
 
-  const previewCheckout = async (offerCode?: string) => {
+  const previewCheckout = async (
+    offerCode?: string,
+    addressIdOverride?: string,
+  ) => {
     if (isGuest) {
       await promptGuestSignUp();
       return null;
     }
-    const addressId = mode === "Delivery" ? activeAddress?.id : undefined;
+    const addressId =
+      mode === "Delivery"
+        ? addressIdOverride ?? activeAddress?.id
+        : undefined;
     if (!activeBranch?.id) {
       throw new Error("Choose a restaurant branch before checkout.");
     }
@@ -2216,6 +2222,7 @@ export default function HomeLayout() {
     taxableAmount?: number,
     tax?: number,
     total?: number,
+    addressIdOverride?: string,
   ) => {
     if (isGuest) {
       await promptGuestSignUp();
@@ -2224,7 +2231,10 @@ export default function HomeLayout() {
     if (!activeBranch?.id) {
       throw new Error("Choose a restaurant branch before checkout.");
     }
-    const addressId = mode === "Delivery" ? activeAddress?.id : undefined;
+    const addressId =
+      mode === "Delivery"
+        ? addressIdOverride ?? activeAddress?.id
+        : undefined;
     if (mode === "Delivery" && !addressId) {
       throw new Error("Choose a delivery address before checkout.");
     }

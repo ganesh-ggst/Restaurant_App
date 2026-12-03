@@ -128,8 +128,8 @@ export default function AuthSplashScreen() {
     try {
       const accessToken = await authApi.getAccessToken();
       if (!accessToken) {
-        setDestination("/(home)/(tabs)");
-        setIsGuest(true);
+        setDestination("/(auth)/login");
+        setIsGuest(false);
         return;
       }
 
@@ -231,7 +231,7 @@ export default function AuthSplashScreen() {
     void hasCompletedInitialPermissions()
       .then((permissionsCompleted) => {
         hideNativeSplash();
-        if (permissionsCompleted) {
+        if (permissionsCompleted || destination === "/(auth)/login") {
           router.replace({
             pathname: destination,
             params: {

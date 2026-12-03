@@ -48,10 +48,6 @@ import {
 } from "../../constants/mockData";
 import { FREE_DELIVERY_MINIMUM } from "../../constants/order";
 import { getDeliverySpeed } from "../../services/api/customer";
-import {
-  getDeliveryBranchDistanceKm,
-  MAX_DELIVERY_DISTANCE_KM,
-} from "../../utils/delivery-branch";
 
 const { height } = Dimensions.get("window");
 
@@ -129,6 +125,9 @@ export const DeliveryCartModal = memo(
     setActiveAddress,
     orderMode = "Delivery",
     activeBranch,
+    isGuest = false,
+    isAddressPickerOpen = false,
+    onAddressPickerClose,
     addresses = [],
     branches = [],
     offers = [],
@@ -149,6 +148,7 @@ export const DeliveryCartModal = memo(
   }: any) => {
     const { width } = useWindowDimensions();
     const cartScrollRef = useRef<KeyboardAwareScrollView | null>(null);
+    const checkoutAddressIdRef = useRef<string | undefined>(undefined);
     const isDelivery = orderMode === "Delivery";
     const crossSellCardWidth = (width - 48) / 3;
     const deliveryOptions = (activeBranch?.deliveryOptions || [])
@@ -168,6 +168,11 @@ export const DeliveryCartModal = memo(
     const [currentAddress, setCurrentAddress] = useState(activeAddress);
     const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
     const instructionInputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
+    const addressSummary = isDelivery
+      ? [currentAddress?.type, currentAddress?.address]
+          .filter(Boolean)
+          .join(" | ") || "Add a delivery address"
+      : `Pickup from ${currentAddress?.name || "Counter"}`;
 
     useEffect(() => {
       if (activeAddress) setCurrentAddress(activeAddress);
@@ -199,6 +204,9 @@ export const DeliveryCartModal = memo(
 
     const [couponInput, setCouponInput] = useState("");
     const [couponError, setCouponError] = useState("");
+    const [localAppliedCoupon, setLocalAppliedCoupon] = useState<string | null>(
+      null,
+    );
 
     const [isBillExpanded, setIsBillExpanded] = useState(false);
     const [showInlineTip, setShowInlineTip] = useState(false);
@@ -210,6 +218,10 @@ export const DeliveryCartModal = memo(
 
     const [isCelebrating, setIsCelebrating] = useState(false);
     const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
+    const [checkoutNotice, setCheckoutNotice] = useState("");
+    const hasPendingCartSync = cart.some(
+      (item: any) => item.pendingSync === true,
+    );
     const celebrationProgress = useSharedValue(0);
 
     const TABS = isDelivery
@@ -235,13 +247,35 @@ export const DeliveryCartModal = memo(
         setCustomTipInput("");
         setIsCustomTip(false);
         setIsBillExpanded(false);
+        setLocalAppliedCoupon(null);
       }
     }, [cart]);
+
+    const closeAddressModal = () => {
+      setShowAddressModal(false);
+      onAddressPickerClose?.();
+    };
+
+    const openAddressPicker = () => {
+      Keyboard.dismiss();
+      if (isDelivery && addresses.length === 0) {
+        Alert.alert(
+          "Add a delivery address",
+          "You don't have any saved addresses yet. Add one to continue with delivery.",
+          [
+            { text: "Not now", style: "cancel" },
+            { text: "Add address", onPress: () => onAddAddress?.() },
+          ],
+        );
+        return;
+      }
+      setShowAddressModal(true);
+    };
 
     const handleClose = () => {
       Keyboard.dismiss();
       setActivePopover(null);
-      setShowAddressModal(false);
+      closeAddressModal();
       onClose();
     };
 
@@ -366,28 +400,6 @@ export const DeliveryCartModal = memo(
       cartPricing?.coupon && typeof cartPricing.coupon === "object"
         ? (cartPricing.coupon as Record<string, unknown>)
         : null;
-    const appliedCoupon = couponReference
-      ? {
-          code: appliedOfferFromCart?.code || couponReference,
-          description:
-            (typeof couponData?.description === "string" &&
-              couponData.description) ||
-            appliedOfferFromCart?.description ||
-            appliedOfferFromCart?.title ||
-            "Offer applied to your cart.",
-          discount:
-            cartPricing?.discount ??
-            (typeof couponData?.discount === "number"
-              ? couponData.discount
-              : typeof couponData?.discountAmount === "number"
-                ? couponData.discountAmount
-                : 0),
-        }
-      : null;
-    const couponDiscount = appliedCoupon
-      ? (cartPricing?.discount ?? appliedCoupon.discount)
-      : cartPricing?.discount || 0;
-    const originalItemTotal = itemTotal + couponDiscount;
     const cartItemIds = new Set(cart.map((item: any) => item.id));
     const isOfferApplicableToCart = (offer: any) =>
       offer.appliesToAllItems === true ||
@@ -405,6 +417,93 @@ export const DeliveryCartModal = memo(
             (item.total ?? getNumericPrice(item.price) * item.quantity)
           : subtotal;
       }, 0);
+    const getLocalOfferDiscount = (offer: any): number | null => {
+      const eligibleSubtotal = getOfferEligibleSubtotal(offer);
+      if (eligibleSubtotal <= 0) return null;
+      if (itemTotal < (Number(offer.minOrderAmount) || 0)) return null;
+
+      const offerText = `${offer.title || ""} ${offer.description || ""}`;
+      const percentageMatch = offerText.match(/(\d+(?:\.\d+)?)\s*%/);
+      const flatMatch = offerText.match(
+        /(?:₹|rs\.?|flat)\s*(\d+(?:\.\d+)?)/i,
+      );
+      const configuredValue = Number(offer.discountValue);
+      const hasConfiguredValue =
+        Number.isFinite(configuredValue) && configuredValue > 0;
+      const discountType = String(offer.discountType || "").toLowerCase();
+
+      let discount: number;
+      if (percentageMatch || discountType.includes("percent")) {
+        const percentage = percentageMatch
+          ? Number(percentageMatch[1])
+          : configuredValue;
+        if (!Number.isFinite(percentage) || percentage <= 0) return null;
+        discount = (eligibleSubtotal * percentage) / 100;
+      } else if (discountType.includes("flat")) {
+        const flatAmount = hasConfiguredValue
+          ? configuredValue
+          : Number(flatMatch?.[1]);
+        if (!Number.isFinite(flatAmount) || flatAmount <= 0) return null;
+        discount = flatAmount;
+      } else if (percentageMatch) {
+        discount =
+          (eligibleSubtotal * Number(percentageMatch[1])) / 100;
+      } else if (flatMatch) {
+        discount = Number(flatMatch[1]);
+      } else {
+        return null;
+      }
+
+      const maxDiscount = Number(offer.maxDiscountAmount);
+      if (Number.isFinite(maxDiscount) && maxDiscount > 0) {
+        discount = Math.min(discount, maxDiscount);
+      }
+      return Math.round(Math.min(discount, eligibleSubtotal) * 100) / 100;
+    };
+    const localOffer = localAppliedCoupon
+      ? offers.find(
+          (offer: any) =>
+            offer.code?.toUpperCase() === localAppliedCoupon.toUpperCase(),
+        )
+      : null;
+    const localOfferDiscount = localOffer
+      ? getLocalOfferDiscount(localOffer)
+      : null;
+    const appliedCoupon = localAppliedCoupon
+      ? {
+          code: localOffer?.code || localAppliedCoupon,
+          description:
+            localOfferDiscount === null
+              ? "Offer no longer applies to these items."
+              : localOffer?.description ||
+                localOffer?.title ||
+                "Offer applied to your cart.",
+          discount: localOfferDiscount ?? 0,
+        }
+      : couponReference
+        ? {
+            code: appliedOfferFromCart?.code || couponReference,
+            description:
+              (typeof couponData?.description === "string" &&
+                couponData.description) ||
+              appliedOfferFromCart?.description ||
+              appliedOfferFromCart?.title ||
+              "Offer applied to your cart.",
+            discount:
+              cartPricing?.discount ??
+              (typeof couponData?.discount === "number"
+                ? couponData.discount
+                : typeof couponData?.discountAmount === "number"
+                  ? couponData.discountAmount
+                  : 0),
+          }
+        : null;
+    const couponDiscount = localAppliedCoupon
+      ? (localOfferDiscount ?? 0)
+      : appliedCoupon
+        ? (cartPricing?.discount ?? appliedCoupon.discount)
+        : cartPricing?.discount || 0;
+    const originalItemTotal = itemTotal + couponDiscount;
     const appliedOffer = offers.find(
       (offer: any) =>
         offer.code?.toUpperCase() === appliedCoupon?.code?.toUpperCase(),
@@ -521,7 +620,27 @@ export const DeliveryCartModal = memo(
           return;
         }
 
+        if (isGuest || (isDelivery && !activeAddress?.id)) {
+          if (!offer) {
+            setCouponError(
+              "Select an available offer to preview its price without an address.",
+            );
+            return;
+          }
+          const discount = getLocalOfferDiscount(offer);
+          if (discount === null) {
+            setCouponError(
+              "This offer cannot be priced for the current items. Check its minimum order and offer details.",
+            );
+            return;
+          }
+          setLocalAppliedCoupon(offer.code);
+          handleApplyCoupon();
+          return;
+        }
+
         await onApplyCoupon(code);
+        setLocalAppliedCoupon(null);
         handleApplyCoupon();
       } catch (error) {
         setCouponError(
@@ -531,6 +650,12 @@ export const DeliveryCartModal = memo(
     };
 
     const handleRemoveCoupon = async () => {
+      if (localAppliedCoupon) {
+        setLocalAppliedCoupon(null);
+        setCouponInput("");
+        setCouponError("");
+        return;
+      }
       try {
         await onRemoveCoupon();
         setCouponInput("");
@@ -606,6 +731,7 @@ export const DeliveryCartModal = memo(
           taxableItemTotal,
           gstAmount,
           Math.round(finalPayable * 100) / 100,
+          checkoutAddressIdRef.current,
         );
         if (!order) return;
         Alert.alert(
@@ -640,34 +766,20 @@ export const DeliveryCartModal = memo(
     };
 
     const handlePayPress = async () => {
-      if (isSubmittingOrder) return;
+      if (isSubmittingOrder || hasPendingCartSync) return;
+      setCheckoutNotice("");
       try {
-        const selectedAddressDistanceKm =
-          isDelivery && currentAddress && activeBranch
-            ? getDeliveryBranchDistanceKm(activeBranch, currentAddress)
-            : null;
-        if (
-          selectedAddressDistanceKm !== null &&
-          selectedAddressDistanceKm > MAX_DELIVERY_DISTANCE_KM
-        ) {
-          Alert.alert(
-            "Address Outside Delivery Area",
-            `This restaurant is more than ${MAX_DELIVERY_DISTANCE_KM} km from your selected address. Choose another address or add a new one to continue.`,
-            [
-              {
-                text: "Choose Another Address",
-                onPress: () => setShowAddressModal(true),
-              },
-              {
-                text: "Add Another Address",
-                onPress: () => onAddAddress?.(),
-              },
-              { text: "Cancel", style: "cancel" },
-            ],
-          );
-          return;
-        }
-        const checkout = await onCheckout(appliedCoupon?.code);
+        const checkoutAddress =
+          isDelivery && addresses.length === 1
+            ? addresses[0]
+            : currentAddress || activeAddress;
+        checkoutAddressIdRef.current = isDelivery
+          ? checkoutAddress?.id || checkoutAddress?._id
+          : undefined;
+        const checkout = await onCheckout(
+          appliedCoupon?.code,
+          checkoutAddress,
+        );
         if (!checkout) return;
         Alert.alert("Choose Payment Result", "Select a payment outcome.", [
           { text: "Cancel", style: "cancel" },
@@ -685,9 +797,25 @@ export const DeliveryCartModal = memo(
           },
         ]);
       } catch (error) {
+        const message =
+          error instanceof Error ? error.message : "Please try again.";
+        if (/cart is empty/i.test(message) && cart.length > 0) {
+          setCheckoutNotice("Refreshing your cart. Please review it and try again.");
+          try {
+            await onRefresh?.();
+            setCheckoutNotice("Cart refreshed. Please review it and try again.");
+          } catch (refreshError) {
+            console.warn(
+              "Unable to refresh the cart after checkout failed.",
+              refreshError,
+            );
+            setCheckoutNotice("Unable to refresh your cart. Pull down to retry.");
+          }
+          return;
+        }
         Alert.alert(
           "Unable to Continue",
-          error instanceof Error ? error.message : "Please try again.",
+          message,
         );
       }
     };
@@ -734,10 +862,7 @@ export const DeliveryCartModal = memo(
             </Pressable>
 
             <Pressable
-              onPress={() => {
-                Keyboard.dismiss();
-                setShowAddressModal(true);
-              }}
+              onPress={openAddressPicker}
               className="flex-1"
             >
               <Text
@@ -761,9 +886,7 @@ export const DeliveryCartModal = memo(
                   className="text-xs font-bold mx-1.5 max-w-[200px]"
                   numberOfLines={1}
                 >
-                  {isDelivery
-                    ? `${currentAddress?.type} | ${currentAddress?.address}`
-                    : `Pickup from ${currentAddress?.name || "Counter"}`}
+                  {addressSummary}
                 </Text>
                 <ChevronDown size={14} color={theme.primary} />
               </View>
@@ -2444,56 +2567,68 @@ export const DeliveryCartModal = memo(
                 borderTopColor: theme.border,
                 paddingBottom: Math.max(insets.bottom, 16),
               }}
-              className="absolute bottom-0 inset-x-0 px-4 pt-3 border-t flex-row items-center shadow-[0_-10px_40px_rgba(0,0,0,0.1)]"
+              className="absolute bottom-0 inset-x-0 px-4 pt-3 border-t shadow-[0_-10px_40px_rgba(0,0,0,0.1)]"
             >
-              <View className="flex-1 min-w-0 mr-3">
+              {checkoutNotice ? (
                 <Text
                   style={{ color: theme.muted }}
-                  className="text-[10px] font-bold uppercase tracking-wider mb-1"
+                  className="text-xs font-semibold mb-2"
                 >
-                  Pay Using
+                  {checkoutNotice}
                 </Text>
-                <View className="flex-row items-center">
-                  <View className="bg-blue-100 px-1.5 py-0.5 rounded mr-2">
-                    <Text className="text-blue-800 text-[10px] font-black italic">
-                      VISA
-                    </Text>
-                  </View>
-                  <Text style={{ color: theme.text }} className="font-black">
-                    Credit card •• 6495
+              ) : null}
+              <View className="flex-row items-center">
+                <View className="flex-1 min-w-0 mr-3">
+                  <Text
+                    style={{ color: theme.muted }}
+                    className="text-[10px] font-bold uppercase tracking-wider mb-1"
+                  >
+                    Pay Using
                   </Text>
-                  <ChevronDown
-                    size={16}
-                    color={theme.text}
-                    className="ml-1"
-                  />
+                  <View className="flex-row items-center">
+                    <View className="bg-blue-100 px-1.5 py-0.5 rounded mr-2">
+                      <Text className="text-blue-800 text-[10px] font-black italic">
+                        VISA
+                      </Text>
+                    </View>
+                    <Text style={{ color: theme.text }} className="font-black">
+                      Credit card •• 6495
+                    </Text>
+                    <ChevronDown
+                      size={16}
+                      color={theme.text}
+                      className="ml-1"
+                    />
+                  </View>
                 </View>
-              </View>
-              <Pressable
-                onPress={() => void handlePayPress()}
-                disabled={isSubmittingOrder}
-                style={{ backgroundColor: theme.primary }}
-                className={`shrink-0 ml-2 px-4 py-3.5 rounded-2xl ${isSubmittingOrder ? "opacity-60" : ""}`}
-              >
-                <Text
-                  className="text-white font-black text-base"
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                  minimumFontScale={0.75}
+                <Pressable
+                  onPress={() => void handlePayPress()}
+                  disabled={isSubmittingOrder || hasPendingCartSync}
+                  style={{ backgroundColor: theme.primary }}
+                  className={`shrink-0 ml-2 px-4 py-3.5 rounded-2xl ${isSubmittingOrder || hasPendingCartSync ? "opacity-60" : ""}`}
                 >
-                  {isSubmittingOrder
-                    ? "Processing..."
-                    : `Pay ₹${formatPrice(finalPayable)}`}
-                </Text>
-              </Pressable>
+                  <Text
+                    className="text-white font-black text-base"
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.75}
+                  >
+                    {isSubmittingOrder
+                      ? "Processing..."
+                      : hasPendingCartSync
+                        ? "Syncing cart..."
+                        : `Pay ₹${formatPrice(finalPayable)}`}
+                  </Text>
+                </Pressable>
+              </View>
             </View>
           )}
 
           <Modal
-            visible={showAddressModal}
+            visible={showAddressModal || isAddressPickerOpen}
             transparent={true}
             animationType="fade"
-            onRequestClose={() => setShowAddressModal(false)}
+            onRequestClose={closeAddressModal}
           >
             <View
               className="absolute inset-0 justify-end bg-black/60"
@@ -2501,7 +2636,7 @@ export const DeliveryCartModal = memo(
             >
               <Pressable
                 className="flex-1"
-                onPress={() => setShowAddressModal(false)}
+                onPress={closeAddressModal}
               />
               <View
                 className="rounded-t-[32px] p-6 pb-12"
@@ -2515,7 +2650,7 @@ export const DeliveryCartModal = memo(
                     {isDelivery ? "Choose Delivery Address" : "Choose Branch"}
                   </Text>
                   <Pressable
-                    onPress={() => setShowAddressModal(false)}
+                    onPress={closeAddressModal}
                     className="p-2"
                   >
                     <X size={24} color={theme.text} />
@@ -2531,7 +2666,7 @@ export const DeliveryCartModal = memo(
                           onPress={() => {
                             setCurrentAddress(item);
                             if (setActiveAddress) setActiveAddress(item);
-                            setShowAddressModal(false);
+                            closeAddressModal();
                           }}
                           className="flex-row items-center p-4 mb-3 rounded-2xl border"
                           style={{

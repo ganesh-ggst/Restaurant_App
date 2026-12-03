@@ -45,6 +45,7 @@ import { useAppTheme } from "../../hooks/useAppTheme";
 import { useCurrentManager } from "../../hooks/useCurrentManager";
 import { saveThemePreference } from "../../services/theme-preference";
 import { clearPersistentCache } from "../../services/api/persistent-cache";
+import { api } from "../../services/api";
 import {
   AdminProfile,
   adminProfileApi,
@@ -63,20 +64,34 @@ const SettingsRow = ({
   label,
   onPress,
   isLast = false,
+  disabled = false,
+  destructive = false,
   theme,
 }: any) => (
   <Pressable
     onPress={onPress}
+    disabled={disabled}
     className={`flex-row items-center justify-between py-4 ${!isLast ? "border-b" : ""}`}
     style={{ borderBottomColor: theme.border }}
   >
     <View className="flex-row items-center gap-4">
-      <Icon size={22} color={theme.primary} strokeWidth={2} />
-      <Text className="text-base font-semibold" style={{ color: theme.text }}>
+      <Icon
+        size={22}
+        color={destructive ? theme.danger : theme.primary}
+        strokeWidth={2}
+      />
+      <Text
+        className="text-base font-semibold"
+        style={{ color: destructive ? theme.danger : theme.text }}
+      >
         {label}
       </Text>
     </View>
-    <ChevronRight size={20} color={theme.muted} strokeWidth={2} />
+    <ChevronRight
+      size={20}
+      color={destructive ? theme.danger : theme.muted}
+      strokeWidth={2}
+    />
   </Pressable>
 );
 
@@ -110,6 +125,7 @@ export default function ManagerProfileView({
   const [adminProfile, setAdminProfile] = useState<AdminProfile | null>(null);
   const [adminAvatarUri, setAdminAvatarUri] = useState<string | null>(null);
   const [profileError, setProfileError] = useState("");
+  const [deletingAccount, setDeletingAccount] = useState(false);
 
   const selectTheme = async (value: "light" | "dark" | "system") => {
     try {
@@ -227,6 +243,40 @@ export default function ManagerProfileView({
         onPress: () => router.replace("/(auth)/login" as any),
       },
     ]);
+  };
+
+  const handleDeleteAccount = () => {
+    if (deletingAccount) return;
+
+    Alert.alert(
+      "Delete Account?",
+      "This permanently deletes your account and associated data. This action cannot be undone.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete Account",
+          style: "destructive",
+          onPress: () => {
+            void (async () => {
+              setDeletingAccount(true);
+              try {
+                await api.deleteMyAccount();
+                router.replace("/(auth)/login" as any);
+              } catch (deleteError) {
+                Alert.alert(
+                  "Unable to Delete Account",
+                  deleteError instanceof Error
+                    ? deleteError.message
+                    : "Please try again.",
+                );
+              } finally {
+                setDeletingAccount(false);
+              }
+            })();
+          },
+        },
+      ],
+    );
   };
 
   const handleComingSoon = (featureName: string) => {
@@ -559,7 +609,15 @@ export default function ManagerProfileView({
               icon={FileText}
               label="Privacy Policy"
               onPress={() => handleComingSoon("Privacy Policy")}
+              theme={theme}
+            />
+            <SettingsRow
+              icon={Trash2}
+              label={deletingAccount ? "Deleting Account..." : "Delete Account"}
+              onPress={handleDeleteAccount}
+              destructive
               isLast
+              disabled={deletingAccount}
               theme={theme}
             />
           </Card>

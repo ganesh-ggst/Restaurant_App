@@ -1,6 +1,7 @@
 import {
   BellRing,
   Bike,
+  ChevronDown,
   ChevronRightCircle,
   GlassWater,
   Mic,
@@ -8,6 +9,7 @@ import {
   ScanLine,
   Search,
   ShoppingBag,
+  Star,
   Store,
   UtensilsCrossed,
   Wifi,
@@ -16,7 +18,6 @@ import { Image } from "expo-image";
 import {
   memo,
   startTransition,
-  useCallback,
   useEffect,
   useMemo,
   useState,
@@ -236,31 +237,31 @@ const HomeSearchInput = memo(
 );
 HomeSearchInput.displayName = "HomeSearchInput";
 
-const VegFilterButton = memo(
+const FoodTypeFilterButton = memo(
   ({
     theme,
-    isVegOnly,
+    label,
+    isSelected,
     onChange,
   }: {
     theme: HomeHeaderTheme;
-    isVegOnly: boolean;
+    label: string;
+    isSelected: boolean;
     onChange: (value: boolean) => void;
   }) => {
-    const [optimisticValue, setOptimisticValue] = useState<boolean | null>(
-      null,
-    );
-    const isSelected = optimisticValue ?? isVegOnly;
-
-    const handlePress = useCallback(() => {
-      const nextValue = !isSelected;
-      setOptimisticValue(nextValue);
-      onChange(nextValue);
-    }, [isSelected, onChange]);
-
     return (
       <Pressable
-        onPress={handlePress}
-        className="flex-row items-center justify-center rounded-2xl px-4 border"
+        accessibilityRole="checkbox"
+        accessibilityState={{ checked: isSelected }}
+        accessibilityLabel={
+          label === "VEG"
+            ? "Vegetarian menu items"
+            : label === "NON-VEG"
+              ? "Non-vegetarian menu items"
+              : "Menu items rated 3 stars or higher"
+        }
+        onPress={() => onChange(!isSelected)}
+        className="h-9 flex-row items-center justify-center rounded-full border px-3"
         style={{
           flexShrink: 0,
           backgroundColor: isSelected ? theme.primary : theme.card,
@@ -268,23 +269,149 @@ const VegFilterButton = memo(
         }}
       >
         <View
-          className="w-3 h-3 border justify-center items-center rounded-[2px] mr-1.5"
+          className="mr-2 h-3 w-3 items-center justify-center rounded-full border"
           style={{ borderColor: isSelected ? "#fff" : theme.muted }}
         >
-          {isSelected && <View className="w-1.5 h-1.5 rounded-full bg-white" />}
+          {isSelected && <View className="h-1.5 w-1.5 rounded-full bg-white" />}
         </View>
         <Text
           numberOfLines={1}
-          className="text-xs font-black tracking-wider"
+          className="text-xs font-bold tracking-wide"
           style={{ color: isSelected ? "#fff" : theme.muted }}
         >
-          VEG
+          {label}
         </Text>
       </Pressable>
     );
   },
 );
-VegFilterButton.displayName = "VegFilterButton";
+FoodTypeFilterButton.displayName = "FoodTypeFilterButton";
+
+const RatingFilterDropdown = memo(
+  ({
+    theme,
+    selectedRating,
+    onChange,
+  }: {
+    theme: HomeHeaderTheme;
+    selectedRating: 3 | 4 | 5 | null;
+    onChange: (rating: 3 | 4 | 5 | null) => void;
+  }) => {
+    const [isOpen, setIsOpen] = useState(false);
+    const ratingOptions: (3 | 4 | 5 | null)[] = [null, 3, 4, 5];
+
+    return (
+      <View style={{ zIndex: isOpen ? 100 : 0 }}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: isOpen }}
+          accessibilityLabel={
+            selectedRating === null
+              ? "Choose minimum rating"
+              : `Minimum rating ${selectedRating} stars`
+          }
+          onPress={() => setIsOpen((open) => !open)}
+          className="h-9 flex-row items-center justify-center rounded-full border px-3"
+          style={{
+            backgroundColor: selectedRating === null ? theme.card : theme.primary,
+            borderColor:
+              selectedRating === null ? theme.border : theme.primary,
+          }}
+        >
+          {selectedRating !== null && (
+            <Star
+              size={13}
+              color="#fff"
+              fill="#fff"
+              style={{ marginRight: 6 }}
+            />
+          )}
+          <Text
+            numberOfLines={1}
+            className="text-xs font-bold tracking-wide"
+            style={{ color: selectedRating === null ? theme.muted : "#fff" }}
+          >
+            {selectedRating === null
+              ? "RATING"
+              : `${selectedRating}${selectedRating === 5 ? "" : "+"} RATING`}
+          </Text>
+          <ChevronDown
+            size={14}
+            color={selectedRating === null ? theme.muted : "#fff"}
+            style={{ marginLeft: 4 }}
+          />
+        </Pressable>
+        {isOpen && (
+          <View
+            className="absolute right-0 top-11 w-64 rounded-2xl border p-3"
+            style={{
+              backgroundColor: theme.card,
+              borderColor: theme.border,
+              elevation: 10,
+            }}
+          >
+            <Text
+              className="mb-3 text-sm font-bold"
+              style={{ color: theme.text }}
+            >
+              Restaurant Rating
+            </Text>
+            <View className="flex-row flex-wrap justify-between">
+              {ratingOptions.map((rating) => {
+                const isSelected = selectedRating === rating;
+                const label =
+                  rating === null
+                    ? "All"
+                    : rating === 5
+                      ? "5 stars"
+                      : `Rated ${rating}+`;
+                return (
+                  <Pressable
+                    key={label}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: isSelected }}
+                    accessibilityLabel={
+                      rating === null
+                        ? "Show all ratings"
+                        : rating === 5
+                          ? "Show items rated 5 stars"
+                          : `Show items rated ${rating} stars and higher`
+                    }
+                    onPress={() => {
+                      onChange(rating);
+                      setIsOpen(false);
+                    }}
+                    className="mb-2 h-20 items-center justify-center rounded-xl border px-2"
+                    style={{
+                      width: "48%",
+                      backgroundColor: isSelected
+                        ? theme.primary
+                        : theme.card,
+                      borderColor: isSelected ? theme.primary : theme.border,
+                    }}
+                  >
+                    <Star
+                      size={17}
+                      color={isSelected ? "#fff" : theme.primary}
+                      fill={isSelected ? "#fff" : "transparent"}
+                    />
+                    <Text
+                      className="mt-1 text-center text-xs font-semibold"
+                      style={{ color: isSelected ? "#fff" : theme.text }}
+                    >
+                      {label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        )}
+      </View>
+    );
+  },
+);
+RatingFilterDropdown.displayName = "RatingFilterDropdown";
 
 export const HomeHeader = memo(
   ({
@@ -307,6 +434,10 @@ export const HomeHeader = memo(
     handleVoiceSearch,
     isVegOnly,
     onVegFilterChange,
+    isNonVegOnly,
+    onNonVegFilterChange,
+    minRatingFilter,
+    onMinRatingFilterChange,
     categories,
     hasSpotlightItems = false,
     offersCarousel,
@@ -450,24 +581,39 @@ export const HomeHeader = memo(
           className="px-4 py-3 z-50 mb-2"
           style={{ backgroundColor: theme.bg }}
         >
-          <View className="flex-row gap-3">
-            <HomeSearchInput
-              key={searchInputRevision}
-              theme={theme}
-              searchQuery={searchQuery}
-              setSearchQuery={setSearchQuery}
-              isListening={isListening}
-              isVoiceSearching={isVoiceSearching}
-              handleVoiceSearch={handleVoiceSearch}
-              searchPlaceholders={searchPlaceholders}
-              branchContentLoaded={branchContentLoaded}
-            />
-
-            <VegFilterButton
-              theme={theme}
-              isVegOnly={isVegOnly}
-              onChange={onVegFilterChange}
-            />
+          <View>
+            <View className="flex-row">
+              <HomeSearchInput
+                key={searchInputRevision}
+                theme={theme}
+                searchQuery={searchQuery}
+                setSearchQuery={setSearchQuery}
+                isListening={isListening}
+                isVoiceSearching={isVoiceSearching}
+                handleVoiceSearch={handleVoiceSearch}
+                searchPlaceholders={searchPlaceholders}
+                branchContentLoaded={branchContentLoaded}
+              />
+            </View>
+            <View className="mt-3 flex-row flex-wrap items-center gap-2">
+              <FoodTypeFilterButton
+                theme={theme}
+                label="VEG"
+                isSelected={isVegOnly}
+                onChange={onVegFilterChange}
+              />
+              <FoodTypeFilterButton
+                theme={theme}
+                label="NON-VEG"
+                isSelected={isNonVegOnly}
+                onChange={onNonVegFilterChange}
+              />
+              <RatingFilterDropdown
+                theme={theme}
+                selectedRating={minRatingFilter}
+                onChange={onMinRatingFilterChange}
+              />
+            </View>
           </View>
         </View>
 
